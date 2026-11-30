@@ -382,6 +382,7 @@ class TestVolumeCappingAndSync(unittest.IsolatedAsyncioTestCase):
 
         mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
         mp.hass = hass
+        mp.entity_id = "media_player.living_room"
         mp._volume = 0.25
 
         await mp.async_mute_volume(True)
@@ -412,6 +413,7 @@ class TestVolumeCappingAndSync(unittest.IsolatedAsyncioTestCase):
 
         mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
         mp.hass = hass
+        mp.entity_id = "media_player.living_room"
         mp._volume = 0.25
 
         await mp.async_mute_volume(True)
