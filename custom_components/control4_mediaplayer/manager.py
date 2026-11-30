@@ -40,8 +40,13 @@ _IDEMPOTENT_COMMANDS = frozenset(
 # so it is shared per host and kept for STATUS_MAX_AGE seconds.
 STATUS_COMMANDS = ("c4.amp.ain", "c4.amp.avol", "c4.amp.amut")
 STATUS_MAX_AGE = 5.0
+STATUS_BACKOFF_BASE = 15.0
+STATUS_BACKOFF_MAX = 300.0
 _STATUS_CACHE: dict = {}
 _STATUS_LOCKS: dict = {}
+_CHASSIS_LOCKS: dict = {}
+_STATUS_GEN: dict = {}
+_STATUS_BACKOFF: dict = {}
 
 
 def parse_list_reply(reply, command):
@@ -103,7 +108,9 @@ class Control4Manager:
 
     async def async_send_command(self, command: str):
         """Send a UDP command to the amplifier using Safe Transport logic."""
-        async with self._lock:
+        key = (self.host, self.port)
+        lock = _CHASSIS_LOCKS.setdefault(key, asyncio.Lock())
+        async with lock:
             can_retry = command.split(" ", 1)[0] in _IDEMPOTENT_COMMANDS
             res, timed_out = await self._async_send_once(command)
 
@@ -117,7 +124,7 @@ class Control4Manager:
                     _LOGGER.warning(
                         "No reply from %s:%s to %r after retry", self.host, self.port, command
                     )
-            self.forget_status()
+            self.forget_status(reset_backoff=res is not None)
             return res
 
     async def _async_send_once(self, command: str):
@@ -212,7 +219,9 @@ class Control4Manager:
             finally:
                 sock.close()
 
-        async with self._lock:
+        key = (self.host, self.port)
+        lock = _CHASSIS_LOCKS.setdefault(key, asyncio.Lock())
+        async with lock:
             res = await loop.run_in_executor(None, _ask)
             await asyncio.sleep(0.01)
             return res
@@ -225,19 +234,48 @@ class Control4Manager:
         lock = _STATUS_LOCKS.setdefault(key, asyncio.Lock())
         async with lock:
             loop = asyncio.get_running_loop()
+            now = loop.time()
             hit = _STATUS_CACHE.get(key)
-            if hit and loop.time() - hit[0] < max_age:
+            if hit and now - hit[0] < max_age:
                 return hit[1]
-            out = {}
-            for command in STATUS_COMMANDS:
-                values = parse_list_reply(await self.async_query(command), command)
-                out[command.rsplit(".", 1)[1]] = values
-            status = out if out.get("ain") else None
-            if status is None:
-                _LOGGER.debug("No status from %s:%s", self.host, self.port)
-            _STATUS_CACHE[key] = (loop.time(), status)
-            return status
+            backoff = _STATUS_BACKOFF.get(key)
+            if backoff and now < backoff[1]:
+                return None
 
-    def forget_status(self):
+            gen = _STATUS_GEN.get(key, 0)
+
+            # Query routing (ain) first; if the amp does not answer GET frames,
+            # short-circuit instead of burning timeouts on avol and amut.
+            ain = parse_list_reply(await self.async_query("c4.amp.ain"), "c4.amp.ain")
+            if _STATUS_GEN.get(key, 0) != gen:
+                return None
+            if not ain:
+                done = loop.time()
+                failures = (backoff[0] if backoff else 0) + 1
+                delay = min(STATUS_BACKOFF_MAX, STATUS_BACKOFF_BASE * (2 ** (failures - 1)))
+                _STATUS_BACKOFF[key] = (failures, done + delay)
+                _STATUS_CACHE[key] = (done, None)
+                _LOGGER.debug(
+                    "No status from %s:%s (failure %d, backing off %.0fs)",
+                    self.host, self.port, failures, delay,
+                )
+                return None
+
+            out = {"ain": ain}
+            for command in STATUS_COMMANDS[1:]:
+                values = parse_list_reply(await self.async_query(command), command)
+                if _STATUS_GEN.get(key, 0) != gen:
+                    return None
+                out[command.rsplit(".", 1)[1]] = values
+
+            _STATUS_BACKOFF.pop(key, None)
+            _STATUS_CACHE[key] = (loop.time(), out)
+            return out
+
+    def forget_status(self, reset_backoff: bool = True):
         """Drop the shared read after a command, so the next poll reads anew."""
-        _STATUS_CACHE.pop((self.host, self.port), None)
+        key = (self.host, self.port)
+        _STATUS_GEN[key] = _STATUS_GEN.get(key, 0) + 1
+        _STATUS_CACHE.pop(key, None)
+        if reset_backoff:
+            _STATUS_BACKOFF.pop(key, None)

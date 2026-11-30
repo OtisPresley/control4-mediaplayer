@@ -29,16 +29,24 @@ _LOGGER = logging.getLogger(__name__)
 class C4ExtraStoredData(ExtraStoredData):
     """Extra stored data for C4MediaPlayer to persist mute, volume, and source even when OFF."""
 
-    def __init__(self, volume_level: float | None, is_volume_muted: bool, source: str | None) -> None:
+    def __init__(
+        self,
+        volume_level: float | None,
+        is_volume_muted: bool,
+        source: str | None,
+        volume_mute_fallback: bool = False,
+    ) -> None:
         self.volume_level = volume_level
         self.is_volume_muted = is_volume_muted
         self.source = source
+        self.volume_mute_fallback = volume_mute_fallback
 
     def as_dict(self) -> dict:
         return {
             "volume_level": self.volume_level,
             "is_volume_muted": self.is_volume_muted,
             "source": self.source,
+            "volume_mute_fallback": self.volume_mute_fallback,
         }
 
     @classmethod
@@ -49,6 +57,7 @@ class C4ExtraStoredData(ExtraStoredData):
             volume_level=restored.get("volume_level"),
             is_volume_muted=bool(restored.get("is_volume_muted", False)),
             source=restored.get("source"),
+            volume_mute_fallback=bool(restored.get("volume_mute_fallback", False)),
         )
 
 # The amp is read back this often (one read per chassis, shared by its zones):
@@ -89,6 +98,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         self._attr_has_entity_name = False
         
         self._attr_name = get_entity_name(config_entry.data.get("zone_custom_name", zone_custom_name))
+        self._attr_suggested_object_id = f"{amp_label}_{self._attr_name}"
         
         # Maintaining the v27_ prefix as explicitly requested by the user
         self._attr_unique_id = get_unique_id(host, channel)
@@ -121,6 +131,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             volume_level=self._volume,
             is_volume_muted=self._muted,
             source=self._source,
+            volume_mute_fallback=self._amp._volume_mute_fallback,
         )
 
     @property
@@ -156,6 +167,8 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         await self._amp.async_set_source(idx)
 
         self._state = STATE_ON
+        if self._volume > 0 and self._muted and self._amp._volume_mute_fallback:
+            self._muted = False
         self.async_write_ha_state()
 
     async def async_turn_off(self):
@@ -169,7 +182,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             volume = max_vol
         await self._amp.async_set_volume(volume)
         self._volume = volume
-        if volume > 0 and self._muted:
+        if volume > 0 and self._muted and self._amp._volume_mute_fallback:
             self._muted = False
         self.async_write_ha_state()
 
@@ -196,8 +209,11 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         self._state = STATE_ON if live["on"] else STATE_OFF
         if live["on"] and live["source_index"]:
             self._amp._source = live["source_index"]
-            if live["source"] is not None:
-                self._source = live["source"]
+            self._source = (
+                live["source"]
+                if live["source"] is not None
+                else f"Input {live['source_index']}"
+            )
         # Amps that do not support native c4.amp.mute fall back to setting hardware
         # volume to 0x9b (0.0) while keeping amut=0. Preserve software mute and
         # pre-mute volume when the hardware reports volume 0.0 and unmuted.
@@ -207,6 +223,10 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             self._volume = live["volume"]
             self._amp._volume = live["volume"]
         if live["muted"] is not None:
+            # When a zone is OFF, some amps reset amut to 0; preserve the saved
+            # mute state across polls while the zone remains off.
+            if not live["on"] and self._muted and not live["muted"]:
+                return
             self._muted = live["muted"]
 
     async def async_added_to_hass(self):
@@ -217,6 +237,9 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         extra_fn = getattr(self, "async_get_last_extra_data", None)
         last_extra = await extra_fn() if extra_fn else None
         extra_dict = last_extra.as_dict() if last_extra else {}
+
+        if "volume_mute_fallback" in extra_dict:
+            self._amp._volume_mute_fallback = bool(extra_dict["volume_mute_fallback"])
 
         restored_muted = None
         if "is_volume_muted" in extra_dict and extra_dict["is_volume_muted"] is not None:
@@ -260,6 +283,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             #    restore the muted flag and pre-mute volume so mute state survives HA restarts.
             if restored_muted and not self._muted and self._volume == 0.0:
                 self._muted = True
+                self._amp._volume_mute_fallback = True
                 if restored_volume is not None and restored_volume > 0.0:
                     self._volume = restored_volume
                     self._amp._volume = restored_volume
