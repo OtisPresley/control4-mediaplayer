@@ -86,7 +86,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         self._state, self._volume, self._muted, self._source = STATE_OFF, 0.5, False, None
         self._has_live_state = False
 
-        self._attr_has_entity_name = True
+        self._attr_has_entity_name = False
         
         self._attr_name = get_entity_name(config_entry.data.get("zone_custom_name", zone_custom_name))
         

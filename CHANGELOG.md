@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 - 🔇 **Mute & Pre-Mute Volume Persistence Across HA Restarts**: Implemented `ExtraStoredData` (`extra_restore_state_data`) on `C4MediaPlayer` so `is_volume_muted`, pre-mute `volume_level`, and `source` are reliably persisted even when a zone is `off` (where Home Assistant's core `MediaPlayerEntity` strips `state_attributes`), and preserved volume-fallback mute states (`0x9b` / `0%` hardware volume with `amut=0`) across live hardware status polls.
+- 🏷️ **Clean Zone Names (Removed Duplicate "Matrix Amp" Prefix)**: Set `_attr_has_entity_name = False` on zone entities so Home Assistant uses the configured zone name directly without prepending the parent device label (`"Matrix Amp "`), and updated the companion Lovelace card (`getShortName` and the Zone selector dropdown) to strip shared device prefixes even when only a subset of zones carry the prefix.
 
 ---
 

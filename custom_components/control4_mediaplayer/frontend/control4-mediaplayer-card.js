@@ -168,28 +168,49 @@ class Control4Card extends HTMLElement {
         return;
       }
       
-      // Helper to find longest common prefix
-      const longestCommonPrefix = (strs) => {
-        if (!strs.length) return "";
-        let prefix = strs[0];
-        for (let i = 1; i < strs.length; i++) {
-          while (strs[i].indexOf(prefix) !== 0) {
-            prefix = prefix.substring(0, prefix.length - 1);
-            if (!prefix) return "";
+      // Helper to find longest common prefix across at least 2 zones
+      // (so renaming one zone in HA doesn't break prefix stripping for the rest)
+      const findSharedPrefix = (strs) => {
+        if (strs.length < 2) return "";
+        const wordPrefixCounts = {};
+        for (const s of strs) {
+          const words = s.trim().split(/\s+/);
+          let acc = "";
+          for (let i = 0; i < words.length - 1; i++) {
+            acc = acc ? `${acc} ${words[i]}` : words[i];
+            wordPrefixCounts[acc] = (wordPrefixCounts[acc] || 0) + 1;
           }
         }
-        return prefix;
+        let best = "";
+        for (const [pref, count] of Object.entries(wordPrefixCounts)) {
+          if (count >= 2 && pref.length > best.length) {
+            best = pref;
+          }
+        }
+        return best ? `${best} ` : "";
       };
 
-      // Get all friendly names to find common prefix
+      // Get all friendly names to find shared prefix (e.g. "Matrix Amp ")
       const zoneNames = zones.map(id => this._hass.states[id]?.attributes?.friendly_name || id);
-      const commonPrefix = longestCommonPrefix(zoneNames);
+      const commonPrefix = findSharedPrefix(zoneNames);
       
-      const getShortName = (name) => {
-        if (commonPrefix && commonPrefix.length < name.length) {
-          return name.substring(commonPrefix.length).replace(/^\d+\s+/, '');
+      const getShortName = (name, zoneId = null) => {
+        if (!name) return "";
+        if (zoneId && this._entityReg) {
+          const regEntry = this._entityReg.find(e => e.entity_id === zoneId);
+          // If the user hasn't set a custom override in HA's entity registry,
+          // original_name is the clean zone_custom_name without the device prefix
+          if (regEntry && !regEntry.name && regEntry.original_name) {
+            return regEntry.original_name.replace(/^\d+\s+/, '');
+          }
         }
-        return name.replace(/^\d+\s+/, '');
+        let cleaned = name;
+        if (commonPrefix && cleaned.startsWith(commonPrefix) && commonPrefix.length < cleaned.length) {
+          cleaned = cleaned.substring(commonPrefix.length);
+        } else {
+          cleaned = cleaned.replace(/^Matrix Amp\s+/i, '');
+        }
+        return cleaned.replace(/^\d+\s+/, '');
       };
 
       // Ensure selected zone is valid
@@ -614,7 +635,7 @@ class Control4Card extends HTMLElement {
                     <!-- Main Zone Volume -->
                     <div class="vol-container">
                       <div class="vol-title">
-                        ${getShortName(this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || 'Main Zone')}
+                        ${getShortName(this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || 'Main Zone', this.selectedZoneId)}
                       </div>
                       <div class="vol-control-row">
                         <button id="mute-btn" style="background:none; border:none; color: var(--text-color); cursor:pointer; padding:2px; display:flex; align-items:center;">
@@ -631,7 +652,7 @@ class Control4Card extends HTMLElement {
                       const zVol = getZoneVol(id);
                       const zMuted = getZoneMute(id);
                       const name = zoneState?.attributes?.friendly_name || id;
-                      const shortName = getShortName(name);
+                      const shortName = getShortName(name, id);
                       
                       return `
                         <div class="vol-container">
@@ -657,7 +678,7 @@ class Control4Card extends HTMLElement {
                   <div>
                     <label class="glass-label">Zone</label>
                     <select id="zone-select" class="glass-select">
-                      ${zones.map(id => `<option value="${id}" ${id === this.selectedZoneId ? 'selected' : ''}>${this._hass.states[id].attributes.friendly_name || id}</option>`).join('')}
+                      ${zones.map(id => `<option value="${id}" ${id === this.selectedZoneId ? 'selected' : ''}>${getShortName(this._hass.states[id].attributes.friendly_name || id, id)}</option>`).join('')}
                     </select>
                   </div>
                   <div>
@@ -676,7 +697,7 @@ class Control4Card extends HTMLElement {
                       const isJoined = getZoneSource(id) === this.selectedInputName;
                       const zoneState = this._hass.states[id];
                       const name = zoneState?.attributes?.friendly_name || id;
-                      const shortName = getShortName(name);
+                      const shortName = getShortName(name, id);
                       return `
                         <div class="zone-chip ${isJoined ? 'joined' : ''}" data-zone="${id}">
                           ${shortName}

@@ -91,7 +91,7 @@ def int_to_signed_hex(val: int) -> str:
 
 class C4NumberEntity(RestoreNumber):
     """Base class for Control4 Number entities to prevent code repetition and unify persistence using RestoreNumber."""
-    _attr_has_entity_name = True
+    _attr_has_entity_name = False
 
     def __init__(
         self,
