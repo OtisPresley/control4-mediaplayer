@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [2.3.9] - 2026-11-30
 
 ### 🐛 Fixed
 - 🔒 **Chassis-Level UDP Serialization & Poll/Command Race**: Shared a per-chassis transport lock across all zone managers for the same `(host, port)` and added a status generation counter so an in-flight status read can no longer write stale pre-command state into the shared cache after another zone sends a command.
@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 🔇 **Native Mute & Off-Zone Mute Preservation**: Tracked native vs. volume-fallback mute (`_volume_mute_fallback`, persisted in `C4ExtraStoredData`) so `async_set_volume_level` only clears `is_volume_muted` on volume-fallback amps, `async_turn_on` clears volume-fallback mute on non-zero power-on volume, and `async_update` preserves saved mute state across polls while a zone remains `off`.
 - 🎛️ **Unmapped External Inputs**: Live status read-back now reports `Input <n>` instead of leaving a stale source name when the amplifier is routed externally to an input index beyond `source_list`.
 - 🏷️ **Collision-Free Entity IDs & Device-Aware Card Prefix Stripping**: Set `_attr_suggested_object_id` (`<amp_label>_<zone_name>`) on zone and number entities so newly added zones keep namespaced entity IDs while displaying clean names, and updated the companion card to strip only the parent device name from HA's device registry rather than any leading words shared by 2+ zones (such as `"Master "`).
-- 📋 **Manifest `iot_class`**: Updated `manifest.json` from `assumed_state` to `local_polling`.
+- 📋 **Manifest `iot_class`**: Updated `manifest.json` from `assumed_state` to `local_polling`. Thanks @bfranzen for the contribution!
 
 ---
 
