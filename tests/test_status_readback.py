@@ -81,6 +81,9 @@ def amp(monkeypatch):
     monkeypatch.setattr(M, "socket", a.socket_module())
     M._STATUS_CACHE.clear()
     M._STATUS_LOCKS.clear()
+    M._CHASSIS_LOCKS.clear()
+    M._STATUS_GEN.clear()
+    M._STATUS_BACKOFF.clear()
     return a
 
 
@@ -139,3 +142,103 @@ def test_silent_amp_gives_none(amp):
         return await M.Control4Manager("10.0.0.5", 8750, 0.05).async_status()
 
     assert asyncio.run(run()) is None
+
+
+def test_silent_amp_short_circuits_and_backs_off(amp):
+    amp.silent = True
+
+    async def run():
+        m = M.Control4Manager("10.0.0.5", 8750, 0.05)
+        first = await m.async_status()
+        asked_after_first = list(amp.asked)
+        # Even with max_age=0, backoff skips hitting the network again.
+        second = await m.async_status(max_age=0)
+        asked_after_second = list(amp.asked)
+        # Once the amp recovers and backoff is cleared (e.g. via forget_status),
+        # the next poll reads live state immediately.
+        amp.silent = False
+        m.forget_status()
+        third = await m.async_status()
+        return first, second, third, asked_after_first, asked_after_second
+
+    first, second, third, asked1, asked2 = asyncio.run(run())
+    assert first is None and second is None
+    assert asked1 == ["c4.amp.ain"]  # short-circuited; did not query avol/amut
+    assert asked2 == ["c4.amp.ain"]  # backoff skipped network
+    assert third is not None and third["ain"] == amp.state["ain"]
+
+
+def test_inflight_poll_does_not_cache_stale_state_after_command(amp):
+    """If another zone sends a command while a chassis status poll is mid-flight,
+    the stale poll must not overwrite _STATUS_CACHE."""
+
+    async def run():
+        z1 = M.Control4Manager("10.0.0.5", 8750, 0.05)
+        z2 = M.Control4Manager("10.0.0.5", 8750, 0.05)
+
+        orig_query = z1.async_query
+
+        async def interleaved_query(cmd):
+            res = await orig_query(cmd)
+            if cmd == "c4.amp.ain":
+                # Simulate z2 changing the amp and invalidating status mid-poll.
+                amp.state["ain"][1] = 0
+                z2.forget_status()
+            return res
+
+        z1.async_query = interleaved_query
+        stale = await z1.async_status()
+        cached_after = M._STATUS_CACHE.get(("10.0.0.5", 8750))
+        fresh = await z2.async_status()
+        return stale, cached_after, fresh
+
+    stale, cached_after, fresh = asyncio.run(run())
+    assert stale is None
+    assert cached_after is None
+    assert fresh is not None and fresh["ain"][1] == 0
+
+
+def test_cross_zone_commands_share_chassis_lock(monkeypatch):
+    """Two zone managers targeting the same chassis must serialize UDP frames."""
+    active = 0
+    max_active = 0
+
+    class TrackingSocket:
+        def __init__(self, *a):
+            self._reply = None
+
+        def settimeout(self, t):
+            pass
+
+        def sendto(self, data, addr):
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            head = data.decode().split()[0]
+            self._reply = f"{head.replace('s', 'r', 1)} 000\r\n".encode()
+
+        def recvfrom(self, n):
+            nonlocal active
+            active -= 1
+            return self._reply, ("10.0.0.5", 8750)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        M,
+        "socket",
+        types.SimpleNamespace(
+            socket=TrackingSocket,
+            AF_INET=socket.AF_INET,
+            SOCK_DGRAM=socket.SOCK_DGRAM,
+        ),
+    )
+    M._CHASSIS_LOCKS.clear()
+
+    async def run():
+        mgrs = [M.Control4Manager("10.0.0.5", 8750, 0.05) for _ in range(4)]
+        await asyncio.gather(*(m.async_send_command(f"c4.amp.chvol 0{i + 1} b9") for i, m in enumerate(mgrs)))
+
+    asyncio.run(run())
+    assert max_active == 1

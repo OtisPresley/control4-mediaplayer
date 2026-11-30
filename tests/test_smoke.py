@@ -13,4 +13,5 @@ def test_manifest_present():
     data = json.loads(manifest.read_text(encoding="utf-8"))
     for key in ("domain", "name", "version", "requirements"):
         assert key in data
+    assert data["iot_class"] == "local_polling"
 

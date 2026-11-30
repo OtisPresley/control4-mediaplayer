@@ -119,7 +119,9 @@ class C4NumberEntity(RestoreNumber):
         self._default_val = default_val
         self._cmd_prefix = cmd_prefix
         
+        amp_label = config_entry.data.get("name", "Matrix Amp")
         self._attr_name = get_entity_name(zone_custom_name, name_suffix)
+        self._attr_suggested_object_id = f"{amp_label}_{self._attr_name}"
         self._attr_unique_id = get_unique_id(host, channel, unique_id_suffix)
         self._attr_device_info = device_info
         

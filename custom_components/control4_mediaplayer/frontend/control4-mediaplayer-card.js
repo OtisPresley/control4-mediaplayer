@@ -22,21 +22,23 @@ class Control4Card extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     
-    // Fetch entity registry to find entities by platform
+    // Fetch entity & device registries to find entities by platform and parent device name
     if (!this._entityReg && !this._fetchingReg && hass && typeof hass.callWS === 'function') {
       this._fetchingReg = true;
-      hass.callWS({ type: "config/entity_registry/list" })
-        .then(r => {
-          this._entityReg = r;
-          this._fetchingReg = false;
-          this.render();
-        })
-        .catch(e => {
-          console.error("Failed to get entity registry", e);
+      Promise.allSettled([
+        hass.callWS({ type: "config/entity_registry/list" }),
+        hass.callWS({ type: "config/device_registry/list" }),
+      ]).then(([entRes, devRes]) => {
+        if (entRes.status === 'fulfilled') {
+          this._entityReg = entRes.value;
+        } else {
+          console.error("Failed to get entity registry", entRes.reason);
           this._entityReg = [];
-          this._fetchingReg = false;
-          this.render();
-        });
+        }
+        this._deviceReg = devRes.status === 'fulfilled' ? devRes.value : [];
+        this._fetchingReg = false;
+        this.render(true);
+      });
     }
     
     // Clear optimistic states that match the actual state
@@ -168,34 +170,23 @@ class Control4Card extends HTMLElement {
         return;
       }
       
-      // Helper to find longest common prefix across at least 2 zones
-      // (so renaming one zone in HA doesn't break prefix stripping for the rest)
-      const findSharedPrefix = (strs) => {
-        if (strs.length < 2) return "";
-        const wordPrefixCounts = {};
-        for (const s of strs) {
-          const words = s.trim().split(/\s+/);
-          let acc = "";
-          for (let i = 0; i < words.length - 1; i++) {
-            acc = acc ? `${acc} ${words[i]}` : words[i];
-            wordPrefixCounts[acc] = (wordPrefixCounts[acc] || 0) + 1;
-          }
-        }
-        let best = "";
-        for (const [pref, count] of Object.entries(wordPrefixCounts)) {
-          if (count >= 2 && pref.length > best.length) {
-            best = pref;
-          }
-        }
-        return best ? `${best} ` : "";
+      // Look up parent device names for a zone so we only strip an actual
+      // device label prefix (never shared room words like "Master ").
+      const getDeviceNames = (deviceId) => {
+        if (!deviceId) return [];
+        const dev =
+          (Array.isArray(this._deviceReg) && this._deviceReg.find(d => d.id === deviceId)) ||
+          this._hass?.devices?.[deviceId];
+        if (!dev) return [];
+        return [dev.name_by_user, dev.name]
+          .filter(v => typeof v === 'string' && v.trim().length > 0)
+          .map(v => v.trim());
       };
 
-      // Get all friendly names to find shared prefix (e.g. "Matrix Amp ")
-      const zoneNames = zones.map(id => this._hass.states[id]?.attributes?.friendly_name || id);
-      const commonPrefix = findSharedPrefix(zoneNames);
-      
       const getShortName = (name, zoneId = null) => {
         if (!name) return "";
+        let cleaned = name;
+        let strippedDevice = false;
         if (zoneId && this._entityReg) {
           const regEntry = this._entityReg.find(e => e.entity_id === zoneId);
           // If the user hasn't set a custom override in HA's entity registry,
@@ -203,11 +194,21 @@ class Control4Card extends HTMLElement {
           if (regEntry && !regEntry.name && regEntry.original_name) {
             return regEntry.original_name.replace(/^\d+\s+/, '');
           }
+          if (regEntry && regEntry.device_id) {
+            for (const devName of getDeviceNames(regEntry.device_id)) {
+              const prefix = `${devName} `;
+              if (
+                cleaned.length > prefix.length &&
+                cleaned.toLowerCase().startsWith(prefix.toLowerCase())
+              ) {
+                cleaned = cleaned.substring(prefix.length);
+                strippedDevice = true;
+                break;
+              }
+            }
+          }
         }
-        let cleaned = name;
-        if (commonPrefix && cleaned.startsWith(commonPrefix) && commonPrefix.length < cleaned.length) {
-          cleaned = cleaned.substring(commonPrefix.length);
-        } else {
+        if (!strippedDevice) {
           cleaned = cleaned.replace(/^Matrix Amp\s+/i, '');
         }
         return cleaned.replace(/^\d+\s+/, '');

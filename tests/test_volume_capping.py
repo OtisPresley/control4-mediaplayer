@@ -370,6 +370,148 @@ class TestVolumeCappingAndSync(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mp_after.is_volume_muted)
         manager.async_send_command.assert_any_call("c4.amp.chvol 01 be")
 
+    async def test_native_mute_preserved_on_volume_change(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test_entry_id"
+        entry.data = {"host": "10.0.12.246", "port": 8750, "channel": 1}
+
+        manager = MagicMock()
+        manager.async_send_command = AsyncMock(return_value="0r2a49 000")
+        hass.data = {DOMAIN: {"test_entry_id": {"manager": manager}}}
+
+        mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        mp.hass = hass
+        mp._volume = 0.25
+
+        await mp.async_mute_volume(True)
+        self.assertTrue(mp.is_volume_muted)
+        self.assertFalse(mp._amp._volume_mute_fallback)
+
+        # Changing volume while natively muted must not clear is_volume_muted
+        await mp.async_set_volume_level(0.4)
+        self.assertEqual(mp.volume_level, 0.4)
+        self.assertTrue(mp.is_volume_muted)
+
+    async def test_volume_fallback_mute_clears_on_volume_change_and_turn_on(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test_entry_id"
+        entry.data = {
+            "host": "10.0.12.246",
+            "port": 8750,
+            "channel": 1,
+            "on_volume": 50,
+            "source_list": "Input 1",
+        }
+
+        manager = MagicMock()
+        manager.async_send_command = AsyncMock(return_value=None)
+        manager.async_set_power_save = AsyncMock()
+        hass.data = {DOMAIN: {"test_entry_id": {"manager": manager}}}
+
+        mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        mp.hass = hass
+        mp._volume = 0.25
+
+        await mp.async_mute_volume(True)
+        self.assertTrue(mp.is_volume_muted)
+        self.assertTrue(mp._amp._volume_mute_fallback)
+
+        # Setting volume > 0 on a volume-fallback amp physically unmutes it
+        await mp.async_set_volume_level(0.4)
+        self.assertFalse(mp.is_volume_muted)
+
+        # Turning on at non-zero on_volume also clears volume-fallback mute
+        await mp.async_mute_volume(True)
+        self.assertTrue(mp.is_volume_muted)
+        await mp.async_turn_on()
+        self.assertFalse(mp.is_volume_muted)
+
+    async def test_off_zone_mute_preserved_across_subsequent_polls(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test_entry_id"
+        entry.data = {"host": "10.0.12.246", "port": 8750, "channel": 1}
+
+        manager = MagicMock()
+        # Amp reports zone OFF, non-zero stored volume (0xbe = 35%), amut=0
+        manager.async_status = AsyncMock(
+            return_value={"ain": [0], "avol": [0xBE], "amut": [0]}
+        )
+        hass.data = {DOMAIN: {"test_entry_id": {"manager": manager}}}
+
+        mp_before = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        mp_before._volume = 0.35
+        mp_before._muted = True
+        saved_extra = mp_before.extra_restore_state_data
+
+        mp_after = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        mp_after.hass = hass
+        mp_after.async_get_last_state = AsyncMock(return_value=None)
+        mp_after.async_get_last_extra_data = AsyncMock(return_value=saved_extra)
+
+        await mp_after.async_update()
+        await mp_after.async_added_to_hass()
+        self.assertTrue(mp_after.is_volume_muted)
+
+        # Subsequent 15s poll while still OFF must not wipe the saved mute flag
+        await mp_after.async_update()
+        self.assertTrue(mp_after.is_volume_muted)
+
+        # Once the zone is ON and hardware reports unmuted, live state wins
+        manager.async_status = AsyncMock(
+            return_value={"ain": [1], "avol": [0xBE], "amut": [0]}
+        )
+        await mp_after.async_update()
+        self.assertFalse(mp_after.is_volume_muted)
+
+    async def test_unmapped_external_source_replaces_stale_source(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test_entry_id"
+        entry.data = {
+            "host": "10.0.12.246",
+            "port": 8750,
+            "channel": 1,
+            "source_list": "Input 1\nInput 2",
+        }
+        manager = MagicMock()
+        manager.async_status = AsyncMock(
+            return_value={"ain": [6], "avol": [0xBE], "amut": [0]}
+        )
+        hass.data = {DOMAIN: {"test_entry_id": {"manager": manager}}}
+
+        mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        mp.hass = hass
+        mp._source = "Input 1"
+
+        await mp.async_update()
+        self.assertEqual(mp.source, "Input 6")
+        self.assertEqual(mp._amp._source, 6)
+
+    async def test_suggested_object_id_and_entity_naming(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test_entry_id"
+        entry.data = {
+            "host": "10.0.12.246",
+            "port": 8750,
+            "channel": 1,
+            "zone_custom_name": "Living Room",
+            "name": "Matrix Amp",
+        }
+        manager = MagicMock()
+        mp = C4MediaPlayer("10.0.12.246", 8750, 1, "Living Room", entry, manager)
+        self.assertFalse(mp._attr_has_entity_name)
+        self.assertEqual(mp._attr_name, "Living Room")
+        self.assertEqual(mp._attr_suggested_object_id, "Matrix Amp_Living Room")
+
+        num = C4MaxVolumeNumber(hass, entry, manager, "10.0.12.246", 1, MagicMock(), "Living Room")
+        self.assertFalse(num._attr_has_entity_name)
+        self.assertEqual(num._attr_name, "Living Room Max Volume")
+        self.assertEqual(num._attr_suggested_object_id, "Matrix Amp_Living Room Max Volume")
+
     async def test_optional_eq_entities(self):
         # 1. Verify EQ entities are NOT created if enable_eq is False
         from custom_components.control4_mediaplayer.number import async_setup_entry

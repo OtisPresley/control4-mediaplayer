@@ -6,6 +6,7 @@ class control4AmpChannel:
         self._channel = channel
         self._source = 1
         self._volume = 0
+        self._volume_mute_fallback = False
 
     @property
     def channel(self):
@@ -52,6 +53,7 @@ class control4AmpChannel:
         
         # If native muting fails or is not supported (timed out/error returned), fallback to volume-based muting
         if not res or "n01" in res:
+            self._volume_mute_fallback = True
             if mute:
                 # Set volume to 0 (which is 155 in hex -> 9B)
                 cmd = f"c4.amp.chvol {int(self._channel):02x} 9b"
@@ -62,4 +64,5 @@ class control4AmpChannel:
                 new_volume_hex = f"{new_volume:02x}"
                 cmd = f"c4.amp.chvol {int(self._channel):02x} {new_volume_hex}"
                 return await self._manager.async_send_command(cmd)
+        self._volume_mute_fallback = False
         return res
