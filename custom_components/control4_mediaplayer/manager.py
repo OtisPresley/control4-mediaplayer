@@ -334,7 +334,7 @@ class Control4PushListener:
         self._transport = transport
         # Subscribe from the listening socket so the amp registers this port
         seq = f"{random.randint(0x1000, 0xfff0):04x}"
-        payload = f'0s{seq} c4.sy.sub "ethernet"\r\n'.encode("utf-8")
+        payload = f'0s{seq} c4.sy.sub "ethernet"\r\n'.encode()
         if _PROTOCOL_DEBUG:
             _LOGGER.debug("Control4 PUSH TX to %s:%s: %r", self.host, self.port, payload.decode("utf-8").strip())
         transport.sendto(payload, (self.host, self.port))

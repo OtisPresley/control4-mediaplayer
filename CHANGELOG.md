@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [2.4.0] - 2026-12-01
 
 ### ✨ Added
 - 🔗 **Linked Input Media Players (Opt-In)**: Link physical amp inputs (`link_input_1`–`link_input_8`) to Home Assistant `media_player` entities in Options → **Linked Input Media Players** to mirror `playing`/`paused`/`idle` state, now-playing metadata, artwork, and `seek` (plus opt-in `auto_name_linked_inputs` and `forward_linked_transport`, both default `False`).
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `enable_input_gains` (default `False`) & `input_gain_protocol` (default `legacy_ingain`; optional verified `igain` with live read-back): per-input Gain Trim `number` entities.
   - `enable_parametric_eq` (default `False`) & Options → **5-Band Parametric EQ & Shelves**: full 5-band PEQ (`c4.amp.eq`), Bass/Treble shelf crossover `select`s (`c4.amp.bassfreq` / `c4.amp.trebfreq`), and per-zone **Reset EQ to Defaults** `button`.
   - `enable_push_events` (default `False`): experimental unsolicited `0t` UDP push listener via `c4.sy.sub` that checks for a free `"none"` slot first so it never displaces a Control4 Director.
-- 🛠️ **New Services**: Added `turn_on_with_source`, `set_route`, `set_protocol_debug`, `set_parametric_eq`, and `reset_parametric_eq`.
+- 🛠️ **New Services**: Added `turn_on_with_source`, `set_route`, `set_protocol_debug`, `set_parametric_eq`, and `reset_parametric_eq`. Thanks @bfranzen for the contribution!
 
 ---
 
