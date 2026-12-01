@@ -40,8 +40,9 @@
         "description": "Select an area to configure.",
         "menu_options": {
           "zone_settings": "General Zone Settings",
-          "manual_eq": "Manual EQ Configuration",
-          "manage_presets_menu": "Manage Custom Presets"
+          "input_links": "Linked Input Media Players",
+          "advanced_features": "Advanced Hardware & Polling Features",
+          "parametric_eq": "5-Band Parametric EQ & Shelves"
         }
       },
       "zone_settings": {
@@ -50,88 +51,73 @@
           "zone_custom_name": "Zone Name",
           "on_volume": "Power On Volume (0-100)",
           "source_list": "Source List (One per line)",
-          "input_gains": "Input Gain Offsets (e.g., Input1: +2)",
+          "input_gains": "Input Gain Offsets (One per line)",
           "udp_timeout": "UDP Timeout",
           "enable_eq": "Enable Treble/Bass/Balance EQ Controls",
           "copy_to_all": "Copy source list, gains, and EQ settings to all zones",
           "copy_timeout_to_all": "Copy UDP timeout to all zones"
         }
       },
-      "manual_eq": {
-        "title": "Manual EQ Configuration",
-        "description": "Adjust the 5-band Equalizer. Gains are in dB (-12 to +12). Frequencies are in Hz. Q-Factor controls the curve width (Default is 14).",
+      "input_links": {
+        "title": "Linked Input Media Players",
+        "description": "Optionally link physical inputs to Home Assistant media_player entities to mirror now-playing metadata, artwork, playback state, and seek/transport controls.",
+        "data": {
+          "link_input_1": "Input 1 Media Player",
+          "link_input_2": "Input 2 Media Player",
+          "link_input_3": "Input 3 Media Player",
+          "link_input_4": "Input 4 Media Player",
+          "link_input_5": "Input 5 Media Player",
+          "link_input_6": "Input 6 Media Player",
+          "link_input_7": "Input 7 Media Player",
+          "link_input_8": "Input 8 Media Player",
+          "auto_name_linked_inputs": "Use linked player friendly names in source list",
+          "forward_linked_transport": "Forward play/pause/stop/skip commands to linked player",
+          "copy_to_all": "Copy linked inputs to all zones on this amplifier"
+        }
+      },
+      "advanced_features": {
+        "title": "Advanced Hardware & Polling Features",
+        "description": "All options below are opt-in and default to standard non-breaking behavior.",
+        "data": {
+          "mark_unavailable_on_offline": "Mark zones unavailable after 3 failed polls",
+          "poll_eq_state": "Read live Bass, Treble, and Balance from the amplifier",
+          "enable_output_mode": "Expose per-zone Output Mode selector (Stereo / Mono / Bridged)",
+          "enable_power_save_switch": "Expose chassis Power Save switch (c4.amp.psave)",
+          "enable_input_gains": "Expose per-input Gain Trim sliders",
+          "input_gain_protocol": "Input Gain Protocol",
+          "enable_parametric_eq": "Expose 5-Band Parametric EQ sliders, shelf selectors, and Reset button",
+          "enable_push_events": "Enable experimental UDP push events (only if a free c4.sy.sub slot exists)",
+          "copy_to_all": "Copy these feature settings to all zones on this amplifier"
+        }
+      },
+      "parametric_eq": {
+        "title": "5-Band Parametric EQ & Shelves",
+        "description": "Adjust the 5-band parametric EQ (-24 to +6 dB, 1/3-octave frequency, Q-factor) and Bass/Treble shelf crossovers.",
         "data": {
           "b1_gain": "Band 1 Gain (dB)",
-          "b1_freq": "Band 1 Frequency (Hz)",
+          "b1_freq": "Band 1 Frequency",
           "b1_q": "Band 1 Q-Factor",
           "b2_gain": "Band 2 Gain (dB)",
-          "b2_freq": "Band 2 Frequency (Hz)",
+          "b2_freq": "Band 2 Frequency",
           "b2_q": "Band 2 Q-Factor",
           "b3_gain": "Band 3 Gain (dB)",
-          "b3_freq": "Band 3 Frequency (kHz)",
+          "b3_freq": "Band 3 Frequency",
           "b3_q": "Band 3 Q-Factor",
           "b4_gain": "Band 4 Gain (dB)",
-          "b4_freq": "Band 4 Frequency (kHz)",
+          "b4_freq": "Band 4 Frequency",
           "b4_q": "Band 4 Q-Factor",
           "b5_gain": "Band 5 Gain (dB)",
-          "b5_freq": "Band 5 Frequency (kHz)",
+          "b5_freq": "Band 5 Frequency",
           "b5_q": "Band 5 Q-Factor",
-          "copy_to_all": "Apply this EQ to all zones instantly"
-        }
-      },
-      "manage_presets_menu": {
-        "title": "Manage Presets",
-        "description": "Choose an action for custom presets.",
-        "menu_options": {
-          "create_preset": "Create New Preset",
-          "edit_preset_select": "Edit Existing Preset",
-          "delete_preset": "Delete Preset",
-          "init": "Go back to main menu"
-        }
-      },
-      "create_preset": {
-        "title": "Create Custom Preset",
-        "data": {
-          "preset_name": "Preset Name",
-          "b1_gain": "Band 1 Gain",
-          "b1_freq": "Band 1 Frequency (Hz)",
-          "b1_q": "Band 1 Q-Factor",
-          "b2_gain": "Band 2 Gain",
-          "b2_freq": "Band 2 Frequency (Hz)",
-          "b2_q": "Band 2 Q-Factor",
-          "b3_gain": "Band 3 Gain",
-          "b3_freq": "Band 3 Frequency (kHz)",
-          "b3_q": "Band 3 Q-Factor",
-          "b4_gain": "Band 4 Gain",
-          "b4_freq": "Band 4 Frequency (kHz)",
-          "b4_q": "Band 4 Q-Factor",
-          "b5_gain": "Band 5 Gain",
-          "b5_freq": "Band 5 Frequency (kHz)",
-          "b5_q": "Band 5 Q-Factor"
-        }
-      },
-      "edit_preset_select": {
-        "title": "Select Preset to Edit",
-        "data": {
-          "preset_name": "Preset to Edit"
-        }
-      },
-      "delete_preset": {
-        "title": "Delete Preset",
-        "data": {
-          "preset_name": "Preset to Delete"
+          "bass_shelf": "Bass Shelf Frequency",
+          "treble_shelf": "Treble Shelf Frequency",
+          "reset_defaults": "Reset EQ, Bass/Treble gains, and shelves to Composer defaults",
+          "copy_to_all": "Apply this EQ to all zones on this amplifier"
         }
       }
-    },
-    "abort": {
-      "no_presets": "There are no custom presets saved. Please create one first."
     }
   },
   "services": {
-    "apply_eq_preset": {
-      "name": "Apply EQ Preset",
-      "description": "Apply a 5-band Equalizer preset to a specific Control4 matrix zone."
-    },
     "party_mode": {
       "name": "Party Mode",
       "description": "Instantly sync all zones to a specific source and volume level."
@@ -139,6 +125,26 @@
     "send_raw_command": {
       "name": "Send Raw Command",
       "description": "Send a raw hexadecimal string to the Control4 amplifier."
+    },
+    "turn_on_with_source": {
+      "name": "Turn On With Linked Source",
+      "description": "Turn on the target Control4 zone and route it to the physical input linked to another media_player entity."
+    },
+    "set_route": {
+      "name": "Set Route",
+      "description": "Route a physical Control4 amplifier input to an output zone by index (0 disconnects)."
+    },
+    "set_protocol_debug": {
+      "name": "Set Protocol Debug Logging",
+      "description": "Enable or disable verbose UDP packet logging at runtime."
+    },
+    "set_parametric_eq": {
+      "name": "Set Parametric EQ",
+      "description": "Set all 5 parametric EQ bands on the target zone."
+    },
+    "reset_parametric_eq": {
+      "name": "Reset Parametric EQ",
+      "description": "Reset the target zone's 5-band parametric EQ, bass/treble gains, and shelf frequencies to Composer defaults."
     }
   }
 }
