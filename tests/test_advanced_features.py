@@ -171,7 +171,9 @@ class TestProtocolHelpers(unittest.IsolatedAsyncioTestCase):
 class TestLinkedInputsAndOptInEntities(unittest.IsolatedAsyncioTestCase):
     def _make_hass(self, entry_id, manager, states_map=None):
         hass = MagicMock()
-        hass.data = {DOMAIN: {entry_id: {"manager": manager}}}
+        ent_reg = MagicMock()
+        ent_reg.async_get_entity_id.return_value = None
+        hass.data = {DOMAIN: {entry_id: {"manager": manager}}, "entity_registry": ent_reg}
         states_map = states_map or {}
         hass.states.get = lambda eid: states_map.get(eid)
         hass.services.async_call = AsyncMock()
@@ -381,12 +383,14 @@ class TestLinkedInputsAndOptInEntities(unittest.IsolatedAsyncioTestCase):
         # 1 Max Volume + 5 PEQ bands + 2 Input Gains = 8
         self.assertEqual(len(numbers), 8)
         peq1 = next(e for e in numbers if isinstance(e, number_mod.C4PEQBandGainNumber) and e._band_num == 1)
+        peq1.hass = hass
         peq1.entity_id = "number.kitchen_peq_1"
         await peq1.async_set_native_value(-3.0)
         expected_bands = [(-3, 0x06, 0x05), *DEFAULT_PEQ_BANDS[1:]]
         manager.async_set_parametric_eq.assert_called_with(1, expected_bands)
 
         in1 = next(e for e in numbers if isinstance(e, number_mod.C4InputGainNumber) and e._input_num == 1)
+        in1.hass = hass
         in1.entity_id = "number.matrix_amp_input_1_gain"
         await in1.async_update()
         self.assertEqual(in1.native_value, -4.0)
