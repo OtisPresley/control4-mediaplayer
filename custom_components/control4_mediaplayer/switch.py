@@ -14,7 +14,7 @@ from .media_player import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=30)
+SCAN_INTERVAL = timedelta(seconds=60)
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -64,7 +64,7 @@ class C4PowerSaveSwitch(SwitchEntity, RestoreEntity):
             self._attr_is_on = last_state.state == STATE_ON
 
     async def async_update(self):
-        live = await self._manager.async_get_power_save()
+        live = await self._manager.async_get_power_save(respect_backoff=True)
         if live is not None:
             self._attr_is_on = live
 

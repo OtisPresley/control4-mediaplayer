@@ -20,7 +20,7 @@ from .media_player import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=15)
+SCAN_INTERVAL = timedelta(seconds=30)
 
 
 def _cleanup_registry_uids(hass, uids: list[str]) -> None:
@@ -136,7 +136,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                 [get_chassis_unique_id(host, f"input_gain_{idx}") for idx in range(1, 17)],
             )
 
-    async_add_entities(entities, update_before_add=poll_eq)
+    async_add_entities(entities, update_before_add=False)
 
 
 def int_to_signed_hex(val: int) -> str:
@@ -205,10 +205,9 @@ class C4NumberEntity(RestoreNumber):
         if last_number_data and last_number_data.native_value is not None:
             self._attr_native_value = float(last_number_data.native_value)
 
-            # For Max Volume, we do NOT sync to hardware on startup to prevent audible volume jumps
-            # if the physical amplifier is actively playing in the background.
-            # It will be safely synced to the physical hardware on the next zone turn on/off or slider move.
-            if self._config_key != "max_volume":
+            # For Max Volume, PEQ bands, or live-polled EQ entities, do NOT push restored
+            # values back to hardware on startup (avoids volume jumps and startup stalls).
+            if self._config_key != "max_volume" and not self._attr_should_poll:
                 await self._async_send_value_command(self._attr_native_value)
 
     async def async_set_native_value(self, value: float):
@@ -322,13 +321,13 @@ class C4PEQBandGainNumber(C4NumberEntity):
         self._attr_native_unit_of_measurement = "dB"
 
     async def async_update(self):
-        bands = await self._manager.async_get_parametric_eq(self._channel)
+        bands = await self._manager.async_get_parametric_eq(self._channel, respect_backoff=True)
         if bands and len(bands) >= self._band_num:
             self._attr_native_value = float(bands[self._band_num - 1][0])
             self._has_live_state = True
 
     async def _async_send_value_command(self, value: float):
-        current = await self._manager.async_get_parametric_eq(self._channel)
+        current = await self._manager.async_get_parametric_eq(self._channel, max_age=0.0)
         bands = list(current) if current and len(current) == 5 else list(DEFAULT_PEQ_BANDS)
         _, freq_idx, q_idx = bands[self._band_num - 1]
         bands[self._band_num - 1] = (int(round(value)), freq_idx, q_idx)
@@ -379,7 +378,7 @@ class C4InputGainNumber(RestoreNumber):
     async def async_update(self):
         if self._protocol != INPUT_GAIN_PROTOCOL_IGAIN:
             return
-        val = await self._manager.async_get_input_gain(self._input_num)
+        val = await self._manager.async_get_input_gain(self._input_num, respect_backoff=True)
         if val is not None:
             self._attr_native_value = float(val)
             self._has_live_state = True
