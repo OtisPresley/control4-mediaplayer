@@ -195,8 +195,9 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             linked_id = self._input_links.get(idx)
             if linked_id:
                 st = self._get_ha_state(linked_id)
-                if st and isinstance(st.attributes.get("friendly_name"), str) and st.attributes["friendly_name"].strip():
-                    out.append(st.attributes["friendly_name"].strip())
+                friendly = st.attributes.get("friendly_name") if st else None
+                if isinstance(friendly, str) and friendly.strip():
+                    out.append(friendly.strip())
                     continue
             out.append(base)
         return out

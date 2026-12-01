@@ -346,7 +346,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         live_bands = await manager.async_get_parametric_eq(channel) if manager else None
         bands = live_bands if live_bands and len(live_bands) == 5 else list(DEFAULT_PEQ_BANDS)
         shelves = await manager.async_get_shelf_freqs(channel) if manager else {}
-        bass_idx = shelves.get("bass_freq") if shelves.get("bass_freq") in BASS_SHELF_INDICES else DEFAULT_BASS_SHELF_INDEX
+        bass_idx = (
+            shelves.get("bass_freq")
+            if shelves.get("bass_freq") in BASS_SHELF_INDICES
+            else DEFAULT_BASS_SHELF_INDEX
+        )
         treble_idx = (
             shelves.get("treble_freq")
             if shelves.get("treble_freq") in TREBLE_SHELF_INDICES
