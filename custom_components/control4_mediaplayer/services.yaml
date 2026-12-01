@@ -36,6 +36,89 @@ send_raw_command:
       selector:
         text:
 
+turn_on_with_source:
+  name: Turn On With Linked Source
+  description: Turn on the target Control4 zone and route it to the physical input linked to another media_player entity.
+  target:
+    entity:
+      integration: control4_mediaplayer
+      domain: media_player
+  fields:
+    input_entity_id:
+      name: Linked Input Media Player
+      description: The Home Assistant media_player entity linked to one of this amplifier's inputs.
+      required: true
+      example: "media_player.wiim_pro"
+      selector:
+        entity:
+          domain: media_player
 
+set_route:
+  name: Set Route
+  description: Route a physical Control4 amplifier input to an output zone by 1-based index (use input 0 to turn off / disconnect the zone).
+  fields:
+    output:
+      name: Output Zone
+      description: 1-based output zone number (1-8).
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 16
+          step: 1
+          mode: box
+    input:
+      name: Input Number
+      description: 1-based input number (0 disconnects/turns off the zone).
+      required: true
+      example: 2
+      selector:
+        number:
+          min: 0
+          max: 16
+          step: 1
+          mode: box
+    host:
+      name: Amplifier Host (Optional)
+      description: Target amplifier IP/host when multiple chassis are configured.
+      required: false
+      example: "192.168.1.50"
+      selector:
+        text:
 
+set_protocol_debug:
+  name: Set Protocol Debug Logging
+  description: Enable or disable verbose UDP packet logging for Control4 Media Player at runtime.
+  fields:
+    enabled:
+      name: Enabled
+      description: Turn verbose UDP TX/RX protocol logging on or off.
+      required: true
+      example: true
+      selector:
+        boolean:
 
+set_parametric_eq:
+  name: Set Parametric EQ
+  description: Set all 5 parametric EQ bands on the target zone (`[gain_db, freq_index, q_index]` per band).
+  target:
+    entity:
+      integration: control4_mediaplayer
+      domain: media_player
+  fields:
+    bands:
+      name: EQ Bands
+      description: List of 5 bands, each `[gain_db (-24..6), freq_index (0..30), q_index (0..14)]` or `{gain, freq, q}`.
+      required: true
+      example: "[[0, 6, 5], [0, 8, 5], [0, 11, 5], [0, 17, 5], [0, 23, 5]]"
+      selector:
+        object:
+
+reset_parametric_eq:
+  name: Reset Parametric EQ
+  description: Reset the target zone's 5-band parametric EQ, bass/treble gains, and shelf frequencies to Composer defaults.
+  target:
+    entity:
+      integration: control4_mediaplayer
+      domain: media_player

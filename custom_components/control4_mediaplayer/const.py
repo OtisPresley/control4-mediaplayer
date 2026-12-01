@@ -6,12 +6,68 @@ CONF_PORT = "port"
 CONF_CHANNEL = "channel"
 CONF_SOURCE_LIST = "source_list"
 
+# Optional feature flags (all default to non-breaking v2.3.9 behavior)
+CONF_MARK_UNAVAILABLE = "mark_unavailable_on_offline"
+CONF_POLL_EQ_STATE = "poll_eq_state"
+CONF_ENABLE_OUTPUT_MODE = "enable_output_mode"
+CONF_ENABLE_POWER_SAVE_SWITCH = "enable_power_save_switch"
+CONF_ENABLE_INPUT_GAINS = "enable_input_gains"
+CONF_INPUT_GAIN_PROTOCOL = "input_gain_protocol"
+CONF_ENABLE_PARAMETRIC_EQ = "enable_parametric_eq"
+CONF_ENABLE_PUSH_EVENTS = "enable_push_events"
+CONF_AUTO_NAME_LINKED_INPUTS = "auto_name_linked_inputs"
+CONF_FORWARD_LINKED_TRANSPORT = "forward_linked_transport"
+CONF_INPUT_LINKS = "input_links"
+
+INPUT_GAIN_PROTOCOL_LEGACY = "legacy_ingain"
+INPUT_GAIN_PROTOCOL_IGAIN = "igain"
+
 DEFAULT_PORT = 8750
 DEFAULT_VOLUME = 5                 # percent
 DEFAULT_SOURCE_LIST = ["1", "2", "3", "4"]
 DEFAULT_UDP_TIMEOUT = 2.0
+OFFLINE_FAILURE_THRESHOLD = 3
 
 PREFIX = "v27"
+
+# Output topology options for c4.amp.chmode
+OUTPUT_MODE_OPTIONS = {
+    "stereo": "Stereo",
+    "mono_summed": "Mono Summed",
+    "bridged_mono": "Bridged Mono",
+}
+
+# Verified 1/3-octave frequency series (indices 0x00 .. 0x1e) from Control4 amp protocol
+PEQ_FREQUENCIES: tuple[str, ...] = (
+    "20 Hz", "25 Hz", "31.5 Hz", "40 Hz", "50 Hz", "63 Hz", "80 Hz", "100 Hz",
+    "125 Hz", "160 Hz", "200 Hz", "250 Hz", "315 Hz", "400 Hz", "500 Hz", "630 Hz",
+    "800 Hz", "1 kHz", "1.25 kHz", "1.6 kHz", "2 kHz", "2.5 kHz", "3.15 kHz", "4 kHz",
+    "5 kHz", "6.3 kHz", "8 kHz", "10 kHz", "12.5 kHz", "16 kHz", "20 kHz",
+)
+
+# Verified Q-factor table (indices 0x00 .. 0x0e)
+PEQ_Q_VALUES: tuple[str, ...] = (
+    "0.5", "0.6", "0.7", "0.8", "0.9", "1.0", "2.0", "3.0",
+    "4.0", "5.0", "6.0", "7.0", "8.0", "9.0", "10.0",
+)
+
+# Composer "Reset to Defaults" 5-band PEQ (gain_db, freq_index, q_index)
+DEFAULT_PEQ_BANDS: tuple[tuple[int, int, int], ...] = (
+    (0, 0x06, 0x05),  # Band 1: 0 dB, 80 Hz, Q 1.0
+    (0, 0x08, 0x05),  # Band 2: 0 dB, 125 Hz, Q 1.0
+    (0, 0x0B, 0x05),  # Band 3: 0 dB, 250 Hz, Q 1.0
+    (0, 0x11, 0x05),  # Band 4: 0 dB, 1 kHz, Q 1.0
+    (0, 0x17, 0x05),  # Band 5: 0 dB, 4 kHz, Q 1.0
+)
+
+# Bass shelf frequencies: 40 Hz .. 400 Hz (indices 0x03 .. 0x0d), default 125 Hz (0x08)
+BASS_SHELF_INDICES: tuple[int, ...] = tuple(range(0x03, 0x0E))
+DEFAULT_BASS_SHELF_INDEX = 0x08
+
+# Treble shelf frequencies: 2 kHz .. 16 kHz (indices 0x14 .. 0x1d), default 5 kHz (0x18)
+TREBLE_SHELF_INDICES: tuple[int, ...] = tuple(range(0x14, 0x1E))
+DEFAULT_TREBLE_SHELF_INDEX = 0x18
+
 
 def get_unique_id(host: str, channel: int, suffix: str = None) -> str:
     """Generate a consistent standardized unique ID across platforms."""
@@ -19,9 +75,34 @@ def get_unique_id(host: str, channel: int, suffix: str = None) -> str:
         return f"{PREFIX}_{host}_ch{channel}_{suffix}"
     return f"{PREFIX}_{host}_ch{channel}"
 
+
+def get_chassis_unique_id(host: str, suffix: str) -> str:
+    """Generate a chassis-wide unique ID (e.g., power save switch, input gains)."""
+    return f"{PREFIX}_{host}_{suffix}"
+
+
 def get_entity_name(zone_custom_name: str, name_suffix: str = None) -> str:
     """Generate a consistent standardized entity display name across platforms."""
     if name_suffix:
         return f"{zone_custom_name} {name_suffix}"
     return zone_custom_name
 
+
+def parse_input_links(entry_data: dict) -> dict[int, str]:
+    """Extract 1-based input_index -> linked media_player entity_id mapping."""
+    links: dict[int, str] = {}
+    raw_dict = entry_data.get(CONF_INPUT_LINKS)
+    if isinstance(raw_dict, dict):
+        for k, v in raw_dict.items():
+            if isinstance(v, str) and v.strip():
+                try:
+                    idx = int(k)
+                    if idx >= 1:
+                        links[idx] = v.strip()
+                except (TypeError, ValueError):
+                    pass
+    for idx in range(1, 17):
+        val = entry_data.get(f"link_input_{idx}")
+        if isinstance(val, str) and val.strip():
+            links[idx] = val.strip()
+    return links

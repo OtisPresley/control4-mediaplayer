@@ -4,7 +4,30 @@ from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import DEFAULT_UDP_TIMEOUT, DOMAIN
+from .const import (
+    BASS_SHELF_INDICES,
+    CONF_AUTO_NAME_LINKED_INPUTS,
+    CONF_ENABLE_INPUT_GAINS,
+    CONF_ENABLE_OUTPUT_MODE,
+    CONF_ENABLE_PARAMETRIC_EQ,
+    CONF_ENABLE_POWER_SAVE_SWITCH,
+    CONF_ENABLE_PUSH_EVENTS,
+    CONF_FORWARD_LINKED_TRANSPORT,
+    CONF_INPUT_GAIN_PROTOCOL,
+    CONF_MARK_UNAVAILABLE,
+    CONF_POLL_EQ_STATE,
+    DEFAULT_BASS_SHELF_INDEX,
+    DEFAULT_PEQ_BANDS,
+    DEFAULT_TREBLE_SHELF_INDEX,
+    DEFAULT_UDP_TIMEOUT,
+    DOMAIN,
+    INPUT_GAIN_PROTOCOL_IGAIN,
+    INPUT_GAIN_PROTOCOL_LEGACY,
+    PEQ_FREQUENCIES,
+    PEQ_Q_VALUES,
+    TREBLE_SHELF_INDICES,
+    parse_input_links,
+)
 
 
 def int_to_little_endian_hex(val: int) -> str:
@@ -89,7 +112,7 @@ class Control4ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class OptionsFlowHandler(config_entries.OptionsFlow):
-    """Standalone options flow handler with bulk copy functionality."""
+    """Standalone options flow handler with menu for zone, linked inputs, advanced features, and PEQ."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         """Initialize with a private entry reference."""
@@ -98,7 +121,23 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """Manage the settings menu."""
-        return await self.async_step_zone_settings(user_input)
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=[
+                "zone_settings",
+                "input_links",
+                "advanced_features",
+                "parametric_eq",
+            ],
+        )
+
+    def _same_host_entries(self):
+        host = self._entry.data.get(CONF_HOST)
+        return [
+            e
+            for e in self.hass.config_entries.async_entries(DOMAIN)
+            if e.entry_id != self._entry.entry_id and e.data.get(CONF_HOST) == host
+        ]
 
     async def async_step_zone_settings(self, user_input=None):
         if user_input is not None:
@@ -108,8 +147,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             self.hass.config_entries.async_update_entry(self._entry, data=new_data)
 
             if sync_all or sync_timeout:
-                current_entries = self.hass.config_entries.async_entries(DOMAIN)
-                for entry in current_entries:
+                for entry in self.hass.config_entries.async_entries(DOMAIN):
                     if entry.entry_id != self._entry.entry_id:
                         updated_data = {**entry.data}
                         if sync_all:
@@ -156,3 +194,201 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 }
             ),
         )
+
+    async def async_step_input_links(self, user_input=None):
+        """Link physical amp inputs to Home Assistant media_player entities."""
+        raw_sources = self._entry.data.get("source_list", "")
+        sources = [s.strip() for s in raw_sources.split("\n") if s.strip()]
+        input_count = max(min(len(sources), 8), 4)
+
+        if user_input is not None:
+            copy_all = user_input.pop("copy_to_all", True)
+            updates: dict = {
+                CONF_AUTO_NAME_LINKED_INPUTS: bool(user_input.get(CONF_AUTO_NAME_LINKED_INPUTS, False)),
+                CONF_FORWARD_LINKED_TRANSPORT: bool(user_input.get(CONF_FORWARD_LINKED_TRANSPORT, False)),
+            }
+            for idx in range(1, input_count + 1):
+                key = f"link_input_{idx}"
+                updates[key] = (user_input.get(key) or "").strip()
+
+            self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, **updates})
+            if copy_all:
+                for entry in self._same_host_entries():
+                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, **updates})
+            return self.async_create_entry(title="", data=None)
+
+        existing_links = parse_input_links(self._entry.data)
+        fields: dict = {}
+        entity_sel = selector.EntitySelector(selector.EntitySelectorConfig(domain="media_player"))
+        for idx in range(1, input_count + 1):
+            key = f"link_input_{idx}"
+            current = existing_links.get(idx)
+            if current:
+                fields[vol.Optional(key, description={"suggested_value": current})] = entity_sel
+            else:
+                fields[vol.Optional(key)] = entity_sel
+
+        fields[
+            vol.Optional(
+                CONF_AUTO_NAME_LINKED_INPUTS,
+                default=self._entry.data.get(CONF_AUTO_NAME_LINKED_INPUTS, False),
+            )
+        ] = bool
+        fields[
+            vol.Optional(
+                CONF_FORWARD_LINKED_TRANSPORT,
+                default=self._entry.data.get(CONF_FORWARD_LINKED_TRANSPORT, False),
+            )
+        ] = bool
+        fields[vol.Optional("copy_to_all", default=True)] = bool
+
+        return self.async_show_form(step_id="input_links", data_schema=vol.Schema(fields))
+
+    async def async_step_advanced_features(self, user_input=None):
+        """Opt-in hardware, polling, and availability controls (all default to non-breaking v2.3.9 behavior)."""
+        if user_input is not None:
+            copy_all = user_input.pop("copy_to_all", True)
+            self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, **user_input})
+            if copy_all:
+                for entry in self._same_host_entries():
+                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, **user_input})
+            return self.async_create_entry(title="", data=None)
+
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_MARK_UNAVAILABLE,
+                    default=self._entry.data.get(CONF_MARK_UNAVAILABLE, False),
+                ): bool,
+                vol.Optional(
+                    CONF_POLL_EQ_STATE,
+                    default=self._entry.data.get(CONF_POLL_EQ_STATE, False),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_OUTPUT_MODE,
+                    default=self._entry.data.get(CONF_ENABLE_OUTPUT_MODE, False),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_POWER_SAVE_SWITCH,
+                    default=self._entry.data.get(CONF_ENABLE_POWER_SAVE_SWITCH, False),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_INPUT_GAINS,
+                    default=self._entry.data.get(CONF_ENABLE_INPUT_GAINS, False),
+                ): bool,
+                vol.Optional(
+                    CONF_INPUT_GAIN_PROTOCOL,
+                    default=self._entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(
+                                value=INPUT_GAIN_PROTOCOL_LEGACY,
+                                label="Legacy ingain (-6 to +6 dB, default)",
+                            ),
+                            selector.SelectOptionDict(
+                                value=INPUT_GAIN_PROTOCOL_IGAIN,
+                                label="Verified igain with read-back (C4-8AMP1 / C4-16AMP3)",
+                            ),
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_ENABLE_PARAMETRIC_EQ,
+                    default=self._entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_PUSH_EVENTS,
+                    default=self._entry.data.get(CONF_ENABLE_PUSH_EVENTS, False),
+                ): bool,
+                vol.Optional("copy_to_all", default=True): bool,
+            }
+        )
+        return self.async_show_form(step_id="advanced_features", data_schema=schema)
+
+    async def async_step_parametric_eq(self, user_input=None):
+        """Read and write 5-band Parametric EQ + Bass/Treble shelf frequencies directly."""
+        store = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id, {})
+        manager = store.get("manager")
+        channel = self._entry.data.get("channel", 1)
+
+        if user_input is not None:
+            if manager is not None:
+                copy_all = bool(user_input.get("copy_to_all", False))
+                targets = [(manager, channel)]
+                if copy_all:
+                    for entry in self._same_host_entries():
+                        other_store = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+                        if other_store.get("manager"):
+                            targets.append((other_store["manager"], entry.data.get("channel", 1)))
+
+                if user_input.get("reset_defaults", False):
+                    for mgr, ch in targets:
+                        await mgr.async_reset_parametric_eq(ch)
+                else:
+                    bands = [
+                        (
+                            int(user_input[f"b{i}_gain"]),
+                            PEQ_FREQUENCIES.index(user_input[f"b{i}_freq"]),
+                            PEQ_Q_VALUES.index(user_input[f"b{i}_q"]),
+                        )
+                        for i in range(1, 6)
+                    ]
+                    bass_idx = PEQ_FREQUENCIES.index(user_input["bass_shelf"])
+                    treble_idx = PEQ_FREQUENCIES.index(user_input["treble_shelf"])
+                    for mgr, ch in targets:
+                        await mgr.async_set_parametric_eq(ch, bands)
+                        await mgr.async_set_bass_freq(ch, bass_idx)
+                        await mgr.async_set_treble_freq(ch, treble_idx)
+            return self.async_create_entry(title="", data=None)
+
+        live_bands = await manager.async_get_parametric_eq(channel) if manager else None
+        bands = live_bands if live_bands and len(live_bands) == 5 else list(DEFAULT_PEQ_BANDS)
+        shelves = await manager.async_get_shelf_freqs(channel) if manager else {}
+        bass_idx = (
+            shelves.get("bass_freq")
+            if shelves.get("bass_freq") in BASS_SHELF_INDICES
+            else DEFAULT_BASS_SHELF_INDEX
+        )
+        treble_idx = (
+            shelves.get("treble_freq")
+            if shelves.get("treble_freq") in TREBLE_SHELF_INDICES
+            else DEFAULT_TREBLE_SHELF_INDEX
+        )
+
+        freq_sel = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=list(PEQ_FREQUENCIES), mode=selector.SelectSelectorMode.DROPDOWN)
+        )
+        q_sel = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=list(PEQ_Q_VALUES), mode=selector.SelectSelectorMode.DROPDOWN)
+        )
+        gain_sel = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=-24, max=6, step=1, mode=selector.NumberSelectorMode.SLIDER)
+        )
+
+        fields: dict = {}
+        for i in range(1, 6):
+            g, f_idx, q_idx = bands[i - 1]
+            f_idx = max(0, min(len(PEQ_FREQUENCIES) - 1, f_idx))
+            q_idx = max(0, min(len(PEQ_Q_VALUES) - 1, q_idx))
+            fields[vol.Required(f"b{i}_gain", default=max(-24, min(6, g)))] = gain_sel
+            fields[vol.Required(f"b{i}_freq", default=PEQ_FREQUENCIES[f_idx])] = freq_sel
+            fields[vol.Required(f"b{i}_q", default=PEQ_Q_VALUES[q_idx])] = q_sel
+
+        fields[vol.Required("bass_shelf", default=PEQ_FREQUENCIES[bass_idx])] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[PEQ_FREQUENCIES[i] for i in BASS_SHELF_INDICES],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+        fields[vol.Required("treble_shelf", default=PEQ_FREQUENCIES[treble_idx])] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[PEQ_FREQUENCIES[i] for i in TREBLE_SHELF_INDICES],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+        fields[vol.Optional("reset_defaults", default=False)] = bool
+        fields[vol.Optional("copy_to_all", default=False)] = bool
+
+        return self.async_show_form(step_id="parametric_eq", data_schema=vol.Schema(fields))

@@ -5,11 +5,27 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import DEFAULT_UDP_TIMEOUT, DOMAIN, PREFIX
+from .const import (
+    CONF_ENABLE_PUSH_EVENTS,
+    CONF_INPUT_GAIN_PROTOCOL,
+    DEFAULT_UDP_TIMEOUT,
+    DOMAIN,
+    INPUT_GAIN_PROTOCOL_LEGACY,
+    PREFIX,
+)
 from .frontend import async_register_frontend
-from .manager import Control4Manager
+from .manager import Control4Manager, set_protocol_debug
 
 _LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = ["media_player", "number", "select", "switch", "button"]
+
+
+def _extract_target_entity_ids(call) -> list[str]:
+    entity_ids = call.data.get("entity_id", [])
+    if isinstance(entity_ids, str):
+        return [entity_ids]
+    return list(entity_ids)
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -57,28 +73,63 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})
     manager = Control4Manager(host, port, udp_timeout)
-    hass.data[DOMAIN][entry.entry_id] = {"manager": manager}
+    detected_info = await manager.async_device_info()
+    digital_inputs: dict[int, bool] = {}
+    if entry.data.get("channel") == 1 and detected_info:
+        raw_sources = entry.data.get("source_list", "")
+        src_count = max(len([s for s in raw_sources.split("\n") if s.strip()]), 4)
+        digital_inputs = await manager.async_get_digital_inputs(min(src_count, 8))
 
-    # Force device name to match user-set name from config entry
+    hass.data[DOMAIN][entry.entry_id] = {
+        "manager": manager,
+        "device_info": detected_info,
+        "digital_inputs": digital_inputs,
+    }
+
+    # Optional unsolicited 0t push event listener (off by default)
+    if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False):
+        listener = manager.get_or_create_push_listener()
+        await listener.async_start(manager)
+
+    # Keep device name in sync and enrich model/firmware when detected
     device = dev_reg.async_get_device_by_identifier((DOMAIN, f"v27_{host}_main_amp"), entry.entry_id)
-    if device and device.name != amp_label:
-        _LOGGER.info("Updating device name to %s", amp_label)
-        dev_reg.async_update_device(device.id, name=amp_label)
+    if device:
+        update_kwargs: dict = {}
+        if device.name != amp_label:
+            update_kwargs["name"] = amp_label
+        if detected_info.get("model") and device.model != detected_info["model"]:
+            update_kwargs["model"] = detected_info["model"]
+        if detected_info.get("sw_version") and device.sw_version != detected_info["sw_version"]:
+            update_kwargs["sw_version"] = detected_info["sw_version"]
+        if update_kwargs:
+            _LOGGER.info("Updating device registry metadata for %s: %s", amp_label, update_kwargs)
+            dev_reg.async_update_device(device.id, **update_kwargs)
 
     # Apply input gains from config entry (only do it once for Channel 1)
     if entry.data.get("channel") == 1:
         input_gains_str = entry.data.get("input_gains", "")
         if input_gains_str:
-            _LOGGER.info("Applying input gains for %s", amp_label)
+            protocol = entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY)
+            _LOGGER.info("Applying input gains for %s (protocol=%s)", amp_label, protocol)
             gains = input_gains_str.split("\n")
             for i, gain in enumerate(gains):
                 if gain.strip():
                     try:
                         gain_val = float(gain.strip())
-                        await manager.async_set_input_gain(i + 1, gain_val)
+                        await manager.async_set_input_gain(i + 1, gain_val, protocol=protocol)
                     except ValueError:
                         _LOGGER.warning("Invalid input gain value in config: %s", gain)
 
+    _register_services(hass)
+
+    entry.async_on_unload(entry.add_update_listener(update_listener))
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+def _register_services(hass: HomeAssistant) -> None:
+    """Register domain services once."""
     if not hass.services.has_service(DOMAIN, "party_mode"):
 
         async def handle_party_mode(call):
@@ -103,11 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         async def handle_send_raw_command(call):
             command = call.data.get("command")
-            entity_ids = call.data.get("entity_id", [])
-            if isinstance(entity_ids, str):
-                entity_ids = [entity_ids]
-
-            for entity_id in entity_ids:
+            ent_reg = er.async_get(hass)
+            for entity_id in _extract_target_entity_ids(call):
                 entity = ent_reg.async_get(entity_id)
                 if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
                     manager = hass.data[DOMAIN][entity.config_entry_id]["manager"]
@@ -115,10 +163,78 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         hass.services.async_register(DOMAIN, "send_raw_command", handle_send_raw_command)
 
-    entry.async_on_unload(entry.add_update_listener(update_listener))
+    if not hass.services.has_service(DOMAIN, "turn_on_with_source"):
 
-    await hass.config_entries.async_forward_entry_setups(entry, ["media_player", "number"])
-    return True
+        async def handle_turn_on_with_source(call):
+            input_entity_id = call.data.get("input_entity_id")
+            ent_reg = er.async_get(hass)
+            for entity_id in _extract_target_entity_ids(call):
+                entity = ent_reg.async_get(entity_id)
+                if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
+                    mp = hass.data[DOMAIN][entity.config_entry_id].get("media_player")
+                    if mp is not None:
+                        await mp.async_turn_on_with_source(input_entity_id)
+
+        hass.services.async_register(DOMAIN, "turn_on_with_source", handle_turn_on_with_source)
+
+    if not hass.services.has_service(DOMAIN, "set_route"):
+
+        async def handle_set_route(call):
+            output_zone = int(call.data["output"])
+            input_num = int(call.data["input"])
+            target_host = call.data.get("host")
+            for current_entry in hass.config_entries.async_entries(DOMAIN):
+                if current_entry.entry_id not in hass.data.get(DOMAIN, {}):
+                    continue
+                if target_host and current_entry.data.get("host") != target_host:
+                    continue
+                manager = hass.data[DOMAIN][current_entry.entry_id]["manager"]
+                await manager.async_set_route(output_zone, input_num)
+                return
+
+        hass.services.async_register(DOMAIN, "set_route", handle_set_route)
+
+    if not hass.services.has_service(DOMAIN, "set_protocol_debug"):
+
+        async def handle_set_protocol_debug(call):
+            set_protocol_debug(bool(call.data.get("enabled", False)))
+
+        hass.services.async_register(DOMAIN, "set_protocol_debug", handle_set_protocol_debug)
+
+    if not hass.services.has_service(DOMAIN, "set_parametric_eq"):
+
+        async def handle_set_parametric_eq(call):
+            raw_bands = call.data.get("bands", [])
+            bands: list[tuple[int, int, int]] = []
+            for item in raw_bands:
+                if isinstance(item, dict):
+                    bands.append((int(item["gain"]), int(item["freq"]), int(item["q"])))
+                else:
+                    bands.append((int(item[0]), int(item[1]), int(item[2])))
+            ent_reg = er.async_get(hass)
+            for entity_id in _extract_target_entity_ids(call):
+                entity = ent_reg.async_get(entity_id)
+                if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
+                    store = hass.data[DOMAIN][entity.config_entry_id]
+                    mp = store.get("media_player")
+                    if mp is not None:
+                        await store["manager"].async_set_parametric_eq(mp._channel, bands)
+
+        hass.services.async_register(DOMAIN, "set_parametric_eq", handle_set_parametric_eq)
+
+    if not hass.services.has_service(DOMAIN, "reset_parametric_eq"):
+
+        async def handle_reset_parametric_eq(call):
+            ent_reg = er.async_get(hass)
+            for entity_id in _extract_target_entity_ids(call):
+                entity = ent_reg.async_get(entity_id)
+                if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
+                    store = hass.data[DOMAIN][entity.config_entry_id]
+                    mp = store.get("media_player")
+                    if mp is not None:
+                        await store["manager"].async_reset_parametric_eq(mp._channel)
+
+        hass.services.async_register(DOMAIN, "reset_parametric_eq", handle_reset_parametric_eq)
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -128,7 +244,11 @@ async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["media_player", "number"])
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok and entry.entry_id in hass.data.get(DOMAIN, {}):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        store = hass.data[DOMAIN].pop(entry.entry_id)
+        if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False):
+            manager = store.get("manager")
+            if manager and hasattr(manager, "get_or_create_push_listener"):
+                await manager.get_or_create_push_listener().async_stop()
     return unload_ok

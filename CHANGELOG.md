@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### ✨ Added
+- 🔗 **Linked Input Media Players (Opt-In)**: Link physical amp inputs (`link_input_1`–`link_input_8`) to Home Assistant `media_player` entities in Options → **Linked Input Media Players** to mirror `playing`/`paused`/`idle` state, now-playing metadata, artwork, and `seek` (plus opt-in `auto_name_linked_inputs` and `forward_linked_transport`, both default `False`).
+- 🔊 **`SPEAKER` Device Class & Real Hardware `DeviceInfo`**: Zone media players now set `device_class = speaker`, and setup queries `c4.sy.info` / `c4.sy.fwv` (plus `c4.amp.digi` when supported) to populate actual model (`C4-16AMP3-B` / `C4-8AMP1-B`), firmware version, and MAC address without changing existing identifiers or names.
+- 🩺 **Diagnostics & Opt-In Offline Availability**: Added `diagnostics.py` (redacted config, firmware/model, cache/backoff, push state, and live zone details) and opt-in `mark_unavailable_on_offline` (default `False` to preserve existing behavior on amps without GET support).
+- 🎛️ **Live EQ/Balance Read-Back & Opt-In Hardware Entities**:
+  - `poll_eq_state` (default `False`): polls live `c4.amp.abss`, `c4.amp.atrb`, and `c4.amp.abal` shared per chassis and skips overwriting hardware EQ on HA restarts.
+  - `enable_output_mode` (default `False`): per-zone Output Mode `select` (`Stereo` / `Mono Summed` / `Bridged Mono` via `c4.amp.chmode`).
+  - `enable_power_save_switch` (default `False`): chassis Power Save `switch` (`c4.amp.psave`).
+  - `enable_input_gains` (default `False`) & `input_gain_protocol` (default `legacy_ingain`; optional verified `igain` with live read-back): per-input Gain Trim `number` entities.
+  - `enable_parametric_eq` (default `False`) & Options → **5-Band Parametric EQ & Shelves**: full 5-band PEQ (`c4.amp.eq`), Bass/Treble shelf crossover `select`s (`c4.amp.bassfreq` / `c4.amp.trebfreq`), and per-zone **Reset EQ to Defaults** `button`.
+  - `enable_push_events` (default `False`): experimental unsolicited `0t` UDP push listener via `c4.sy.sub` that checks for a free `"none"` slot first so it never displaces a Control4 Director.
+- 🛠️ **New Services**: Added `turn_on_with_source`, `set_route`, `set_protocol_debug`, `set_parametric_eq`, and `reset_parametric_eq`.
+
+---
+
 ## [2.3.9] - 2026-11-30
 
 ### 🐛 Fixed
