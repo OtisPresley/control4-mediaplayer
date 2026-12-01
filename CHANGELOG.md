@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.4.2] - 2026-12-01
+
+### ⚡ Improved
+- ⚡ **Per-Zone PEQ & Shelf Read Caching (`manager.py`, `number.py`, `select.py`, `switch.py`)**: Added locked per-zone TTL caches for `async_get_parametric_eq` (30 s) and `async_get_shelf_freqs` (60 s), invalidated on writes, so all 5 band sliders share a single `c4.amp.eq` query instead of firing 5× duplicate requests; raised `SCAN_INTERVAL` to 30 s (`number.py`) and 60 s (`select.py` / `switch.py`).
+- 🔒 **Deduplicated Chassis Startup Probes (`manager.py`, `__init__.py`)**: Guarded `async_device_info()` with a per-chassis `asyncio.Lock` so concurrent zone startups send `c4.sy.info` once per chassis, and stopped Channel 1's startup `input_gains` sync loop on the first timeout instead of burning retries across all remaining inputs.
+
+### 🐛 Fixed
+- 🚀 **Eliminated PEQ Startup Write Storm & Blocking Setup (`number.py`)**: Skipped pushing restored values to hardware during `async_added_to_hass()` whenever `self._attr_should_poll` is enabled (preventing 40 bands × 2 UDP round-trips on startup), and passed `update_before_add=False` to `async_add_entities` so zones initialize without blocking Home Assistant setup.
+- 🛡️ **Offline Chassis Backoff & Timeout Short-Circuiting (`manager.py`, `number.py`, `select.py`, `switch.py`)**: Added `respect_backoff=True` to polling getters (`async_get_parametric_eq`, `async_get_shelf_freqs`, `async_get_power_save`, `async_get_input_gain`) and short-circuited `c4.amp.trebfreq` when `c4.amp.bassfreq` times out so offline amps never queue serial timeouts behind chassis locks.
+
+---
+
 ## [2.4.1] - 2026-12-01
 
 ### ✨ Added
