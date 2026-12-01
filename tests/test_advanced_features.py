@@ -1,5 +1,6 @@
 """Unit tests for Triad-parity features and opt-in Control4 hardware controls."""
 
+import asyncio
 import sys
 import unittest
 from types import ModuleType, SimpleNamespace
@@ -576,6 +577,74 @@ class TestLinkedInputsAndOptInEntities(unittest.IsolatedAsyncioTestCase):
         """State-change and push handlers must carry @callback so HA runs them on the event loop."""
         self.assertTrue(getattr(C4MediaPlayer._handle_linked_state_change, "_hass_callback", False))
         self.assertTrue(getattr(C4MediaPlayer._handle_push_frame, "_hass_callback", False))
+
+    async def test_peq_and_shelf_caching_backoff_and_startup_no_write(self):
+        """PEQ/shelf reads cache per zone, respect chassis backoff, and never push on PEQ restore."""
+        host = "10.0.0.99"
+        port = 8750
+        mgr_mod._PEQ_CACHE.clear()
+        mgr_mod._SHELF_CACHE.clear()
+        mgr_mod._DEVICE_INFO_CACHE.clear()
+        mgr_mod._STATUS_BACKOFF.pop((host, port), None)
+
+        mgr = mgr_mod.Control4Manager(host, port, 0.05)
+        peq_reply = f"0r1111 000 c4.amp.eq 01 {mgr_mod.encode_eq_bands(DEFAULT_PEQ_BANDS)}"
+        mgr.async_query = AsyncMock(side_effect=[peq_reply])
+
+        # Five band reads for zone 1 share a single UDP query via _PEQ_CACHE
+        for _ in range(5):
+            bands = await mgr.async_get_parametric_eq(1, respect_backoff=True)
+            self.assertEqual(len(bands), 5)
+        self.assertEqual(mgr.async_query.call_count, 1)
+
+        # Shelf query short-circuits trebfreq when bassfreq times out, and caches the result
+        mgr.async_query = AsyncMock(return_value=None)
+        shelves = await mgr.async_get_shelf_freqs(1, respect_backoff=True)
+        self.assertEqual(shelves, {"bass_freq": None, "treble_freq": None})
+        self.assertEqual(mgr.async_query.call_count, 1)
+        await mgr.async_get_shelf_freqs(1, respect_backoff=True)
+        self.assertEqual(mgr.async_query.call_count, 1)
+
+        # Active chassis backoff skips polling queries immediately without touching UDP
+        mgr_mod._PEQ_CACHE.clear()
+        mgr_mod._SHELF_CACHE.clear()
+        mgr_mod._STATUS_BACKOFF[(host, port)] = (2, asyncio.get_running_loop().time() + 60.0)
+        mgr.async_query = AsyncMock(return_value="should_not_be_called")
+        self.assertIsNone(await mgr.async_get_parametric_eq(1, respect_backoff=True))
+        self.assertEqual(
+            await mgr.async_get_shelf_freqs(1, respect_backoff=True),
+            {"bass_freq": None, "treble_freq": None},
+        )
+        self.assertIsNone(await mgr.async_get_power_save(respect_backoff=True))
+        self.assertIsNone(await mgr.async_get_input_gain(1, respect_backoff=True))
+        mgr.async_query.assert_not_called()
+        mgr_mod._STATUS_BACKOFF.pop((host, port), None)
+
+        # Concurrent async_device_info calls across zones share one c4.sy.info probe
+        mgr.async_query = AsyncMock(
+            side_effect=[
+                "0r1111 000 c4.sy.info v1_8chanamp:c4-8AMP1-B:00:0f:ff:aa:bb:cc",
+                '0r2222 000 c4.sy.fwv "03.24.45"',
+            ]
+        )
+        r1, r2 = await asyncio.gather(mgr.async_device_info(), mgr.async_device_info())
+        self.assertEqual(r1["model"], "C4-8AMP1-B")
+        self.assertEqual(r1, r2)
+        self.assertEqual(mgr.async_query.call_count, 2)
+
+        # Restoring a PEQ band on startup must NOT write to hardware
+        entry = MagicMock()
+        entry.entry_id = "e99"
+        entry.data = {"host": host, "port": port, "channel": 1, "name": "Amp", "zone_custom_name": "Z1"}
+        hass = self._make_hass("e99", mgr)
+        mgr.async_set_parametric_eq = AsyncMock()
+        mgr.async_get_parametric_eq = AsyncMock()
+        peq_ent = number_mod.C4PEQBandGainNumber(hass, entry, mgr, host, 1, {}, "Z1", 1)
+        peq_ent.async_get_last_number_data = AsyncMock(return_value=SimpleNamespace(native_value=-2.0))
+        await peq_ent.async_added_to_hass()
+        self.assertEqual(peq_ent.native_value, -2.0)
+        mgr.async_get_parametric_eq.assert_not_called()
+        mgr.async_set_parametric_eq.assert_not_called()
 
 
 if __name__ == "__main__":

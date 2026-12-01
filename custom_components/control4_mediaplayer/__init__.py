@@ -116,7 +116,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if gain.strip():
                     try:
                         gain_val = float(gain.strip())
-                        await manager.async_set_input_gain(i + 1, gain_val, protocol=protocol)
+                        reply = await manager.async_set_input_gain(i + 1, gain_val, protocol=protocol)
+                        if reply is None:
+                            _LOGGER.debug(
+                                "Stopping startup input gain sync for %s after timeout on input %d",
+                                amp_label,
+                                i + 1,
+                            )
+                            break
                     except ValueError:
                         _LOGGER.warning("Invalid input gain value in config: %s", gain)
 

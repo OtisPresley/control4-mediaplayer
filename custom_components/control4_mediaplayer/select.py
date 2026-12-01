@@ -21,7 +21,7 @@ from .media_player import build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=30)
+SCAN_INTERVAL = timedelta(seconds=60)
 
 _LABEL_TO_MODE = {label: key for key, label in OUTPUT_MODE_OPTIONS.items()}
 
@@ -157,7 +157,7 @@ class C4ShelfFreqSelect(SelectEntity, RestoreEntity):
             self._attr_current_option = last_state.state
 
     async def async_update(self):
-        shelves = await self._manager.async_get_shelf_freqs(self._channel)
+        shelves = await self._manager.async_get_shelf_freqs(self._channel, respect_backoff=True)
         idx = shelves.get("bass_freq" if self._kind == "bass" else "treble_freq")
         if idx in self._label_by_index:
             self._attr_current_option = self._label_by_index[idx]

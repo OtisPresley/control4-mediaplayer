@@ -55,9 +55,16 @@ _STATUS_GEN: dict = {}
 _STATUS_BACKOFF: dict = {}
 _EQ_STATUS_CACHE: dict = {}
 _EQ_STATUS_LOCKS: dict = {}
+_PEQ_CACHE: dict = {}
+_PEQ_LOCKS: dict = {}
+_SHELF_CACHE: dict = {}
+_SHELF_LOCKS: dict = {}
 _DEVICE_INFO_CACHE: dict = {}
+_DEVICE_INFO_LOCKS: dict = {}
 _PUSH_LISTENERS: dict = {}
 _PROTOCOL_DEBUG: bool = False
+PEQ_CACHE_TTL = 30.0
+SHELF_CACHE_TTL = 60.0
 
 # Composer default 5-band PEQ (gain_db, freq_idx, q_idx)
 _DEFAULT_PEQ_BANDS = (
@@ -473,8 +480,17 @@ class Control4Manager:
         val = "01 00" if active else "00 00"
         await self.async_send_command(f"c4.amp.psave {val}")
 
-    async def async_get_power_save(self) -> bool | None:
+    def _is_in_backoff(self) -> bool:
+        """Return True while the chassis offline backoff window is active."""
+        backoff = _STATUS_BACKOFF.get((self.host, self.port))
+        if not backoff:
+            return False
+        return asyncio.get_running_loop().time() < backoff[1]
+
+    async def async_get_power_save(self, *, respect_backoff: bool = False) -> bool | None:
         """Query power save flag (`GET c4.amp.psave`). Returns None if unsupported."""
+        if respect_backoff and self._is_in_backoff():
+            return None
         vals = parse_list_reply(await self.async_query("c4.amp.psave"), "c4.amp.psave")
         if not vals:
             return None
@@ -489,13 +505,14 @@ class Control4Manager:
         input_hex = f"{int(input_num):02x}"
         if protocol == "igain":
             gain_hex = signed_int_to_hex(int(round(level)))
-            await self.async_send_command(f"c4.amp.igain {input_hex} {gain_hex}")
-        else:
-            gain_hex = f"{int(128 + level):02x}"
-            await self.async_send_command(f"c4.amp.ingain {input_hex} {gain_hex}")
+            return await self.async_send_command(f"c4.amp.igain {input_hex} {gain_hex}")
+        gain_hex = f"{int(128 + level):02x}"
+        return await self.async_send_command(f"c4.amp.ingain {input_hex} {gain_hex}")
 
-    async def async_get_input_gain(self, input_num: int) -> int | None:
+    async def async_get_input_gain(self, input_num: int, *, respect_backoff: bool = False) -> int | None:
         """Read input gain trim via `GET c4.amp.igain {in}` (signed dB, or None)."""
+        if respect_backoff and self._is_in_backoff():
+            return None
         input_hex = f"{int(input_num):02x}"
         reply = await self.async_query(f"c4.amp.igain {input_hex}")
         parsed = parse_single_zone_byte(reply, "c4.amp.igain")
@@ -510,34 +527,80 @@ class Control4Manager:
         input_hex = f"{int(input_num):02x}"
         return await self.async_send_command(f"c4.amp.out {zone_hex} {input_hex}")
 
-    async def async_get_parametric_eq(self, zone: int):
-        """Read the 5-band parametric EQ for a zone; list of 5 `(gain, freq_idx, q_idx)` or None."""
-        zone_hex = f"{int(zone):02x}"
-        return parse_eq_reply(await self.async_query(f"c4.amp.eq {zone_hex}"))
+    async def async_get_parametric_eq(
+        self,
+        zone: int,
+        *,
+        max_age: float = PEQ_CACHE_TTL,
+        respect_backoff: bool = False,
+    ):
+        """Read the 5-band parametric EQ for a zone (cached per zone so all 5 bands share one query)."""
+        zkey = (self.host, self.port, int(zone))
+        lock = _PEQ_LOCKS.setdefault(zkey, asyncio.Lock())
+        async with lock:
+            now = asyncio.get_running_loop().time()
+            hit = _PEQ_CACHE.get(zkey)
+            if max_age > 0 and hit and now - hit[0] < max_age:
+                return hit[1]
+            if respect_backoff and self._is_in_backoff():
+                return None
+            zone_hex = f"{int(zone):02x}"
+            parsed = parse_eq_reply(await self.async_query(f"c4.amp.eq {zone_hex}"))
+            _PEQ_CACHE[zkey] = (asyncio.get_running_loop().time(), parsed)
+            return parsed
 
     async def async_set_parametric_eq(self, zone: int, bands):
         """Write all 5 parametric EQ bands `(gain_db, freq_idx, q_idx)` to a zone."""
         zone_hex = f"{int(zone):02x}"
         encoded = encode_eq_bands(bands)
-        return await self.async_send_command(f"c4.amp.eq {zone_hex} {encoded}")
+        res = await self.async_send_command(f"c4.amp.eq {zone_hex} {encoded}")
+        _PEQ_CACHE.pop((self.host, self.port, int(zone)), None)
+        return res
 
-    async def async_get_shelf_freqs(self, zone: int) -> dict:
-        """Read bass and treble shelf frequency indices for a zone."""
-        zone_hex = f"{int(zone):02x}"
-        bass = parse_single_zone_byte(await self.async_query(f"c4.amp.bassfreq {zone_hex}"), "c4.amp.bassfreq")
-        treble = parse_single_zone_byte(await self.async_query(f"c4.amp.trebfreq {zone_hex}"), "c4.amp.trebfreq")
-        return {
-            "bass_freq": bass[1] if bass else None,
-            "treble_freq": treble[1] if treble else None,
-        }
+    async def async_get_shelf_freqs(
+        self,
+        zone: int,
+        *,
+        max_age: float = SHELF_CACHE_TTL,
+        respect_backoff: bool = False,
+    ) -> dict:
+        """Read bass and treble shelf frequency indices for a zone (cached per zone)."""
+        zkey = (self.host, self.port, int(zone))
+        lock = _SHELF_LOCKS.setdefault(zkey, asyncio.Lock())
+        async with lock:
+            now = asyncio.get_running_loop().time()
+            hit = _SHELF_CACHE.get(zkey)
+            if max_age > 0 and hit and now - hit[0] < max_age:
+                return hit[1]
+            if respect_backoff and self._is_in_backoff():
+                return {"bass_freq": None, "treble_freq": None}
+            zone_hex = f"{int(zone):02x}"
+            bass_reply = await self.async_query(f"c4.amp.bassfreq {zone_hex}")
+            bass = parse_single_zone_byte(bass_reply, "c4.amp.bassfreq")
+            # Short-circuit if the amp did not answer bassfreq rather than burning a second timeout
+            treble = (
+                parse_single_zone_byte(await self.async_query(f"c4.amp.trebfreq {zone_hex}"), "c4.amp.trebfreq")
+                if bass_reply
+                else None
+            )
+            out = {
+                "bass_freq": bass[1] if bass else None,
+                "treble_freq": treble[1] if treble else None,
+            }
+            _SHELF_CACHE[zkey] = (asyncio.get_running_loop().time(), out)
+            return out
 
     async def async_set_bass_freq(self, zone: int, freq_idx: int):
         """Set bass shelf frequency index (`0x03`..`0x0d`, 40..400 Hz)."""
-        return await self.async_send_command(f"c4.amp.bassfreq {int(zone):02x} {int(freq_idx):02x}")
+        res = await self.async_send_command(f"c4.amp.bassfreq {int(zone):02x} {int(freq_idx):02x}")
+        _SHELF_CACHE.pop((self.host, self.port, int(zone)), None)
+        return res
 
     async def async_set_treble_freq(self, zone: int, freq_idx: int):
         """Set treble shelf frequency index (`0x14`..`0x1d`, 2..16 kHz)."""
-        return await self.async_send_command(f"c4.amp.trebfreq {int(zone):02x} {int(freq_idx):02x}")
+        res = await self.async_send_command(f"c4.amp.trebfreq {int(zone):02x} {int(freq_idx):02x}")
+        _SHELF_CACHE.pop((self.host, self.port, int(zone)), None)
+        return res
 
     async def async_reset_parametric_eq(self, zone: int):
         """Reset a zone's 5-band PEQ, bass/treble gains, and shelf frequencies to Composer defaults."""
@@ -549,15 +612,19 @@ class Control4Manager:
         await self.async_set_treble_freq(zone, _DEFAULT_TREBLE_SHELF)
 
     async def async_device_info(self) -> dict:
-        """Query `c4.sy.info` and `c4.sy.fwv` once per chassis, cached for this process."""
+        """Query `c4.sy.info` and `c4.sy.fwv` once per chassis, locked and cached for this process."""
         key = (self.host, self.port)
         if key in _DEVICE_INFO_CACHE:
             return _DEVICE_INFO_CACHE[key]
-        info_reply = await self.async_query("c4.sy.info")
-        fwv_reply = await self.async_query("c4.sy.fwv") if info_reply else None
-        parsed = parse_device_info(info_reply, fwv_reply)
-        _DEVICE_INFO_CACHE[key] = parsed
-        return parsed
+        lock = _DEVICE_INFO_LOCKS.setdefault(key, asyncio.Lock())
+        async with lock:
+            if key in _DEVICE_INFO_CACHE:
+                return _DEVICE_INFO_CACHE[key]
+            info_reply = await self.async_query("c4.sy.info")
+            fwv_reply = await self.async_query("c4.sy.fwv") if info_reply else None
+            parsed = parse_device_info(info_reply, fwv_reply)
+            _DEVICE_INFO_CACHE[key] = parsed
+            return parsed
 
     async def async_get_digital_inputs(self, input_count: int = 8) -> dict[int, bool]:
         """Probe `c4.amp.digi` per input; stops immediately if model answers n01."""
@@ -689,8 +756,13 @@ class Control4Manager:
             _STATUS_BACKOFF.pop(key, None)
 
     def forget_eq_status(self):
-        """Drop the shared EQ status cache after a tone/balance command."""
-        _EQ_STATUS_CACHE.pop((self.host, self.port), None)
+        """Drop shared EQ, PEQ, and shelf caches for this chassis after a tone/EQ command."""
+        key = (self.host, self.port)
+        _EQ_STATUS_CACHE.pop(key, None)
+        for zkey in [k for k in _PEQ_CACHE if k[:2] == key]:
+            _PEQ_CACHE.pop(zkey, None)
+        for zkey in [k for k in _SHELF_CACHE if k[:2] == key]:
+            _SHELF_CACHE.pop(zkey, None)
 
     def get_or_create_push_listener(self) -> Control4PushListener:
         """Return the shared Control4PushListener for this chassis."""
