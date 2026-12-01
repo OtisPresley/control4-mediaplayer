@@ -141,23 +141,18 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
     async def async_step_zone_settings(self, user_input=None):
         if user_input is not None:
-            sync_all = user_input.pop("copy_to_all", False)
             sync_timeout = user_input.pop("copy_timeout_to_all", False)
+            return_to_menu = user_input.pop("return_to_menu", False)
             new_data = {**self._entry.data, **user_input}
             self.hass.config_entries.async_update_entry(self._entry, data=new_data)
 
-            if sync_all or sync_timeout:
-                for entry in self.hass.config_entries.async_entries(DOMAIN):
-                    if entry.entry_id != self._entry.entry_id:
-                        updated_data = {**entry.data}
-                        if sync_all:
-                            updated_data["source_list"] = user_input.get("source_list")
-                            updated_data["input_gains"] = user_input.get("input_gains", "")
-                            updated_data["enable_eq"] = user_input.get("enable_eq", False)
-                        if sync_timeout:
-                            updated_data["udp_timeout"] = user_input.get("udp_timeout", DEFAULT_UDP_TIMEOUT)
-                        self.hass.config_entries.async_update_entry(entry, data=updated_data)
+            if sync_timeout:
+                for entry in self._same_host_entries():
+                    updated_data = {**entry.data, "udp_timeout": user_input.get("udp_timeout", DEFAULT_UDP_TIMEOUT)}
+                    self.hass.config_entries.async_update_entry(entry, data=updated_data)
 
+            if return_to_menu:
+                return await self.async_step_init()
             return self.async_create_entry(title="", data=None)
 
         return self.async_show_form(
@@ -167,16 +162,6 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     vol.Required("zone_custom_name", default=self._entry.data.get("zone_custom_name", "")): str,
                     vol.Required("on_volume", default=self._entry.data.get("on_volume", 50)): vol.All(
                         vol.Coerce(int), vol.Range(min=0, max=100)
-                    ),
-                    vol.Required("source_list", default=self._entry.data.get("source_list", "")): selector.TextSelector(
-                        selector.TextSelectorConfig(multiline=True)
-                    ),
-                    vol.Optional("enable_eq", default=self._entry.data.get("enable_eq", False)): bool,
-                    vol.Optional(
-                        "input_gains",
-                        default=self._entry.data.get("input_gains") or "0\n0\n0\n0\n0\n0\n0\n0"
-                    ): selector.TextSelector(
-                        selector.TextSelectorConfig(multiline=True)
                     ),
                     vol.Optional(
                         "udp_timeout",
@@ -189,21 +174,23 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                             mode=selector.NumberSelectorMode.SLIDER,
                         )
                     ),
-                    vol.Optional("copy_to_all", default=False): bool,
                     vol.Optional("copy_timeout_to_all", default=False): bool,
+                    vol.Optional("return_to_menu", default=False): bool,
                 }
             ),
         )
 
     async def async_step_input_links(self, user_input=None):
-        """Link physical amp inputs to Home Assistant media_player entities."""
+        """Configure input names and link physical amp inputs to Home Assistant media_player entities."""
         raw_sources = self._entry.data.get("source_list", "")
         sources = [s.strip() for s in raw_sources.split("\n") if s.strip()]
         input_count = max(min(len(sources), 8), 4)
 
         if user_input is not None:
             copy_all = user_input.pop("copy_to_all", True)
+            return_to_menu = user_input.pop("return_to_menu", False)
             updates: dict = {
+                "source_list": user_input.get("source_list", raw_sources),
                 CONF_AUTO_NAME_LINKED_INPUTS: bool(user_input.get(CONF_AUTO_NAME_LINKED_INPUTS, False)),
                 CONF_FORWARD_LINKED_TRANSPORT: bool(user_input.get(CONF_FORWARD_LINKED_TRANSPORT, False)),
             }
@@ -215,10 +202,16 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             if copy_all:
                 for entry in self._same_host_entries():
                     self.hass.config_entries.async_update_entry(entry, data={**entry.data, **updates})
+            if return_to_menu:
+                return await self.async_step_init()
             return self.async_create_entry(title="", data=None)
 
         existing_links = parse_input_links(self._entry.data)
-        fields: dict = {}
+        fields: dict = {
+            vol.Required("source_list", default=raw_sources): selector.TextSelector(
+                selector.TextSelectorConfig(multiline=True)
+            )
+        }
         entity_sel = selector.EntitySelector(selector.EntitySelectorConfig(domain="media_player"))
         for idx in range(1, input_count + 1):
             key = f"link_input_{idx}"
@@ -241,28 +234,33 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             )
         ] = bool
         fields[vol.Optional("copy_to_all", default=True)] = bool
+        fields[vol.Optional("return_to_menu", default=False)] = bool
 
         return self.async_show_form(step_id="input_links", data_schema=vol.Schema(fields))
 
     async def async_step_advanced_features(self, user_input=None):
-        """Opt-in hardware, polling, and availability controls (all default to non-breaking v2.3.9 behavior)."""
+        """Opt-in hardware, EQ, polling, and availability controls."""
         if user_input is not None:
             copy_all = user_input.pop("copy_to_all", True)
+            return_to_menu = user_input.pop("return_to_menu", False)
             self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, **user_input})
             if copy_all:
                 for entry in self._same_host_entries():
                     self.hass.config_entries.async_update_entry(entry, data={**entry.data, **user_input})
+            if return_to_menu:
+                return await self.async_step_init()
             return self.async_create_entry(title="", data=None)
 
         schema = vol.Schema(
             {
-                vol.Optional(
-                    CONF_MARK_UNAVAILABLE,
-                    default=self._entry.data.get(CONF_MARK_UNAVAILABLE, False),
-                ): bool,
+                vol.Optional("enable_eq", default=self._entry.data.get("enable_eq", False)): bool,
                 vol.Optional(
                     CONF_POLL_EQ_STATE,
                     default=self._entry.data.get(CONF_POLL_EQ_STATE, False),
+                ): bool,
+                vol.Optional(
+                    CONF_ENABLE_PARAMETRIC_EQ,
+                    default=self._entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False),
                 ): bool,
                 vol.Optional(
                     CONF_ENABLE_OUTPUT_MODE,
@@ -295,14 +293,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     )
                 ),
                 vol.Optional(
-                    CONF_ENABLE_PARAMETRIC_EQ,
-                    default=self._entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False),
+                    CONF_MARK_UNAVAILABLE,
+                    default=self._entry.data.get(CONF_MARK_UNAVAILABLE, False),
                 ): bool,
                 vol.Optional(
                     CONF_ENABLE_PUSH_EVENTS,
                     default=self._entry.data.get(CONF_ENABLE_PUSH_EVENTS, False),
                 ): bool,
                 vol.Optional("copy_to_all", default=True): bool,
+                vol.Optional("return_to_menu", default=False): bool,
             }
         )
         return self.async_show_form(step_id="advanced_features", data_schema=schema)
@@ -314,6 +313,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         channel = self._entry.data.get("channel", 1)
 
         if user_input is not None:
+            return_to_menu = bool(user_input.get("return_to_menu", False))
             if manager is not None:
                 copy_all = bool(user_input.get("copy_to_all", False))
                 targets = [(manager, channel)]
@@ -341,6 +341,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                         await mgr.async_set_parametric_eq(ch, bands)
                         await mgr.async_set_bass_freq(ch, bass_idx)
                         await mgr.async_set_treble_freq(ch, treble_idx)
+            if return_to_menu:
+                return await self.async_step_init()
             return self.async_create_entry(title="", data=None)
 
         live_bands = await manager.async_get_parametric_eq(channel) if manager else None
@@ -390,5 +392,6 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         )
         fields[vol.Optional("reset_defaults", default=False)] = bool
         fields[vol.Optional("copy_to_all", default=False)] = bool
+        fields[vol.Optional("return_to_menu", default=False)] = bool
 
         return self.async_show_form(step_id="parametric_eq", data_schema=vol.Schema(fields))

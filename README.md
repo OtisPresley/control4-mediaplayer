@@ -124,16 +124,14 @@ If EQ controls are toggled **OFF**, the integration automatically contacts Home 
 > Each physical zone/channel on the amplifier is configured as an individual config entry in Home Assistant. This is a design requirement that allows Home Assistant to display a dedicated **Configure** button per zone.
 
 ### Managing Zone Options (Options Flow)
-Click the **Configure** button on any of your zone cards to fine-tune its behavior:
+Click the **Configure** button on any of your zone cards to open the 4-section options menu (each sub-menu includes a **Return to options menu after saving** toggle):
 
-| Setting Option | Description |
+| Menu Section | Key Settings |
 |---|---|
-| **Zone Name** | Custom display name for the media player and entities. |
-| **Power On Volume** | The startup volume percentage (0-100%) when turned on. |
-| **Source List** | Input source names (one per line, e.g. `Spotify`, `Apple TV`, `Sonos`). |
-| **Input Gain Offsets** | Trim values to balance different audio sources (one per line, e.g. `Input1: +2`). |
-| **Enable EQ Controls** | Check this box to dynamically expose Treble, Bass, and Balance sliders. |
-| **Copy to all zones** | Check this to instantly copy your current source list, input gains, and EQ toggle configuration to all other zones on this amplifier, saving you from repeating configuration screens! |
+| **Zone Settings** | **Zone Name**, **Power On Volume (0–100)**, **UDP Timeout**, and **Copy UDP timeout to all zones**. |
+| **Inputs & Linked Media Players** | **Input Names (`source_list`)**, per-input **Linked Media Player** (`link_input_1`–`link_input_8`), **Use linked player friendly names**, **Forward transport controls**, and **Copy to all zones**. |
+| **Hardware, EQ & Polling Features** | **Enable Treble/Bass/Balance EQ**, **Read live EQ (`poll_eq_state`)**, **5-Band Parametric EQ & Shelves**, **Output Mode**, **Power Save switch**, **Per-input Gain Trim sliders** (`legacy_ingain` / `igain`), **Mark unavailable on offline**, **Experimental UDP push events**, and **Copy to all zones**. |
+| **5-Band Parametric EQ & Shelves** | Live tuning of **Band 1–5** (Gain, Frequency, Q-Factor), **Bass/Treble Shelf Frequencies**, **Reset EQ to Defaults**, and **Apply to all zones**. |
 
 ---
 
@@ -150,8 +148,9 @@ After installing the integration and restarting Home Assistant, reload your brow
 
 ### Card Features
 
-- 🎯 **Source-Centric Design**: Tie a Home Assistant media player (e.g., Spotify) directly to a Control4 Amplifier Input.
-- 🔊 **Dynamic Active Zones**: Automatically detects and displays volume controls for zones currently listening to the selected source.
+- 🎯 **Source-Centric Design**: Tie a Home Assistant media player (e.g., Spotify) directly to a Control4 Amplifier Input—either in card mappings or automatically via the zone's `linked_input_entity_id` attribute.
+- 🎛️ **Zero-Clutter EQ & Audio Modal**: Click the `mdi:tune-vertical` icon in the card header (shown when EQ/audio entities are enabled) to adjust **Output Mode**, **Bass/Treble Shelf Frequencies**, **Bass/Treble/Balance**, **EQ Bands 1–5**, and **Reset EQ to Defaults** in an opaque overlay.
+- 🔊 **Dynamic Active Zones**: Automatically detects and displays volume controls for zones currently listening to the selected source, and shows an **Offline** badge with a disabled power button if a zone is `unavailable`.
 - 🪟 **Glassmorphism UI**: Sleek, modern design with background blur and frosted glass aesthetics that matches artwork colors!
 - 🎨 **Visual Editor**: Full support for the native Home Assistant UI editor—no YAML required!
 

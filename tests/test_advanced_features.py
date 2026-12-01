@@ -58,6 +58,72 @@ if not HAS_HOMEASSISTANT:
         ha_btn.ButtonEntity = DummyButtonEntity
         sys.modules["homeassistant.components.button"] = ha_btn
 
+    if "voluptuous" not in sys.modules:
+        vol_mod = ModuleType("voluptuous")
+        class _Marker:
+            def __init__(self, schema, **_kwargs):
+                self.schema = schema
+            def __hash__(self):
+                return hash(self.schema)
+            def __eq__(self, other):
+                return isinstance(other, _Marker) and self.schema == other.schema
+        class _Schema:
+            def __init__(self, schema):
+                self.schema = schema
+        vol_mod.Schema = _Schema
+        vol_mod.Required = _Marker
+        vol_mod.Optional = _Marker
+        vol_mod.In = lambda v: v
+        vol_mod.All = lambda *a: a
+        vol_mod.Coerce = lambda t: t
+        vol_mod.Range = lambda **_kw: None
+        sys.modules["voluptuous"] = vol_mod
+
+    ha_ce = sys.modules["homeassistant.config_entries"]
+    if not hasattr(ha_ce, "ConfigFlow"):
+        class DummyConfigFlow:
+            def __init_subclass__(cls, **_kwargs):
+                pass
+        ha_ce.ConfigFlow = DummyConfigFlow
+    if not hasattr(ha_ce, "OptionsFlow"):
+        class DummyOptionsFlow:
+            pass
+        ha_ce.OptionsFlow = DummyOptionsFlow
+    if not hasattr(ha_ce, "SOURCE_IMPORT"):
+        ha_ce.SOURCE_IMPORT = "import"
+
+    ha_const = sys.modules["homeassistant.const"]
+    for cname, cval in (("CONF_HOST", "host"), ("CONF_NAME", "name"), ("CONF_PORT", "port")):
+        if not hasattr(ha_const, cname):
+            setattr(ha_const, cname, cval)
+
+    ha_core = sys.modules["homeassistant.core"]
+    if not hasattr(ha_core, "callback"):
+        def _mock_callback(fn):
+            fn._hass_callback = True
+            return fn
+        ha_core.callback = _mock_callback
+
+    if "homeassistant.helpers.selector" not in sys.modules:
+        sel_mod = ModuleType("homeassistant.helpers.selector")
+        class _Sel:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+                self.kwargs = kwargs
+        sel_mod.TextSelector = _Sel
+        sel_mod.TextSelectorConfig = _Sel
+        sel_mod.NumberSelector = _Sel
+        sel_mod.NumberSelectorConfig = _Sel
+        sel_mod.NumberSelectorMode = SimpleNamespace(SLIDER="slider")
+        sel_mod.EntitySelector = _Sel
+        sel_mod.EntitySelectorConfig = _Sel
+        sel_mod.SelectSelector = _Sel
+        sel_mod.SelectSelectorConfig = _Sel
+        sel_mod.SelectSelectorMode = SimpleNamespace(DROPDOWN="dropdown")
+        sel_mod.SelectOptionDict = dict
+        sys.modules["homeassistant.helpers.selector"] = sel_mod
+        sys.modules["homeassistant.helpers"].selector = sel_mod
+
 from custom_components.control4_mediaplayer import button as button_mod  # noqa: E402
 from custom_components.control4_mediaplayer import diagnostics as diag_mod  # noqa: E402
 from custom_components.control4_mediaplayer import manager as mgr_mod  # noqa: E402
@@ -415,6 +481,101 @@ class TestLinkedInputsAndOptInEntities(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["manager"]["device_info"]["model"], "C4-16AMP3-B")
         self.assertEqual(result["manager"]["device_info"]["mac"], "**REDACTED**")
         self.assertEqual(result["digital_inputs"], {1: True, 2: False})
+
+    async def test_options_flow_reorganized_and_return_to_menu(self):
+        from custom_components.control4_mediaplayer.config_flow import OptionsFlowHandler
+
+        entry1 = MagicMock()
+        entry1.entry_id = "e1"
+        entry1.data = {
+            "host": "10.0.0.5",
+            "port": 8750,
+            "channel": 1,
+            "zone_custom_name": "Great Room",
+            "source_list": "Input 1\nInput 2\nInput 3\nInput 4",
+            "enable_eq": False,
+        }
+        entry2 = MagicMock()
+        entry2.entry_id = "e2"
+        entry2.data = {
+            "host": "10.0.0.5",
+            "port": 8750,
+            "channel": 2,
+            "zone_custom_name": "Kitchen",
+            "source_list": "Input 1\nInput 2\nInput 3\nInput 4",
+            "enable_eq": False,
+        }
+
+        hass = MagicMock()
+        hass.data = {DOMAIN: {}}
+        hass.config_entries.async_entries.return_value = [entry1, entry2]
+
+        def _update_entry(e, data=None, **_kwargs):
+            if data is not None:
+                e.data = data
+
+        hass.config_entries.async_update_entry.side_effect = _update_entry
+
+        flow = OptionsFlowHandler(entry1)
+        flow.hass = hass
+        flow.async_show_menu = lambda **kw: {"type": "menu", **kw}
+        flow.async_show_form = lambda **kw: {"type": "form", **kw}
+        flow.async_create_entry = lambda **kw: {"type": "create_entry", **kw}
+
+        # 1. Zone settings: no input_gains/source_list/enable_eq; return_to_menu goes back to init
+        form_zone = await flow.async_step_zone_settings()
+        zone_keys = {k.schema for k in form_zone["data_schema"].schema}
+        self.assertNotIn("input_gains", zone_keys)
+        self.assertNotIn("source_list", zone_keys)
+        self.assertNotIn("enable_eq", zone_keys)
+        self.assertIn("return_to_menu", zone_keys)
+
+        res = await flow.async_step_zone_settings(
+            {
+                "zone_custom_name": "Great Room",
+                "on_volume": 25,
+                "udp_timeout": 0.5,
+                "copy_timeout_to_all": True,
+                "return_to_menu": True,
+            }
+        )
+        self.assertEqual(res["type"], "menu")
+        self.assertEqual(res["step_id"], "init")
+        self.assertEqual(entry1.data["on_volume"], 25)
+        self.assertEqual(entry2.data["udp_timeout"], 0.5)
+
+        # 2. Input links now owns source_list and copies to all zones on same host
+        res_links = await flow.async_step_input_links(
+            {
+                "source_list": "WiiM\nTV\nServer\nBridge",
+                "link_input_1": "media_player.wiim",
+                CONF_AUTO_NAME_LINKED_INPUTS: True,
+                CONF_FORWARD_LINKED_TRANSPORT: True,
+                "copy_to_all": True,
+                "return_to_menu": True,
+            }
+        )
+        self.assertEqual(res_links["type"], "menu")
+        self.assertEqual(entry2.data["source_list"], "WiiM\nTV\nServer\nBridge")
+        self.assertEqual(entry2.data["link_input_1"], "media_player.wiim")
+
+        # 3. Advanced features now owns enable_eq and closes when return_to_menu is False
+        res_adv = await flow.async_step_advanced_features(
+            {
+                "enable_eq": True,
+                CONF_POLL_EQ_STATE: True,
+                "copy_to_all": True,
+                "return_to_menu": False,
+            }
+        )
+        self.assertEqual(res_adv["type"], "create_entry")
+        self.assertTrue(entry1.data["enable_eq"])
+        self.assertTrue(entry2.data["enable_eq"])
+
+    def test_event_callbacks_marked_with_ha_callback(self):
+        """State-change and push handlers must carry @callback so HA runs them on the event loop."""
+        self.assertTrue(getattr(C4MediaPlayer._handle_linked_state_change, "_hass_callback", False))
+        self.assertTrue(getattr(C4MediaPlayer._handle_push_frame, "_hass_callback", False))
 
 
 if __name__ == "__main__":

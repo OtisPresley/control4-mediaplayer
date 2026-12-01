@@ -28,7 +28,11 @@ if not HAS_HOMEASSISTANT:
     ha_core = ModuleType("homeassistant.core")
     class DummyHomeAssistant:
         pass
+    def _mock_callback(func):
+        func._hass_callback = True
+        return func
     ha_core.HomeAssistant = DummyHomeAssistant
+    ha_core.callback = _mock_callback
     sys.modules["homeassistant.core"] = ha_core
 
     # 4. Mock homeassistant.const

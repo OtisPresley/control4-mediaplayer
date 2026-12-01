@@ -39,29 +39,27 @@
         "title": "Zone Options Menu",
         "description": "Select an area to configure.",
         "menu_options": {
-          "zone_settings": "General Zone Settings",
-          "input_links": "Linked Input Media Players",
-          "advanced_features": "Advanced Hardware & Polling Features",
+          "zone_settings": "Zone Settings",
+          "input_links": "Inputs & Linked Media Players",
+          "advanced_features": "Hardware, EQ & Polling Features",
           "parametric_eq": "5-Band Parametric EQ & Shelves"
         }
       },
       "zone_settings": {
-        "title": "General Zone Settings",
+        "title": "Zone Settings",
         "data": {
           "zone_custom_name": "Zone Name",
           "on_volume": "Power On Volume (0-100)",
-          "source_list": "Source List (One per line)",
-          "input_gains": "Input Gain Offsets (One per line)",
           "udp_timeout": "UDP Timeout",
-          "enable_eq": "Enable Treble/Bass/Balance EQ Controls",
-          "copy_to_all": "Copy source list, gains, and EQ settings to all zones",
-          "copy_timeout_to_all": "Copy UDP timeout to all zones"
+          "copy_timeout_to_all": "Copy UDP timeout to all zones on this amplifier",
+          "return_to_menu": "Return to options menu after saving"
         }
       },
       "input_links": {
-        "title": "Linked Input Media Players",
-        "description": "Optionally link physical inputs to Home Assistant media_player entities to mirror now-playing metadata, artwork, playback state, and seek/transport controls.",
+        "title": "Inputs & Linked Media Players",
+        "description": "Name your physical inputs (one per line) and optionally link them to Home Assistant media_player entities to mirror now-playing metadata, artwork, playback state, and seek/transport controls.",
         "data": {
+          "source_list": "Input Names (One per line)",
           "link_input_1": "Input 1 Media Player",
           "link_input_2": "Input 2 Media Player",
           "link_input_3": "Input 3 Media Player",
@@ -72,22 +70,25 @@
           "link_input_8": "Input 8 Media Player",
           "auto_name_linked_inputs": "Use linked player friendly names in source list",
           "forward_linked_transport": "Forward play/pause/stop/skip commands to linked player",
-          "copy_to_all": "Copy linked inputs to all zones on this amplifier"
+          "copy_to_all": "Copy input names and linked players to all zones on this amplifier",
+          "return_to_menu": "Return to options menu after saving"
         }
       },
       "advanced_features": {
-        "title": "Advanced Hardware & Polling Features",
+        "title": "Hardware, EQ & Polling Features",
         "description": "All options below are opt-in and default to standard non-breaking behavior.",
         "data": {
-          "mark_unavailable_on_offline": "Mark zones unavailable after 3 failed polls",
+          "enable_eq": "Enable Treble/Bass/Balance EQ Controls",
           "poll_eq_state": "Read live Bass, Treble, and Balance from the amplifier",
+          "enable_parametric_eq": "Expose 5-Band Parametric EQ sliders, shelf selectors, and Reset button",
           "enable_output_mode": "Expose per-zone Output Mode selector (Stereo / Mono / Bridged)",
           "enable_power_save_switch": "Expose chassis Power Save switch (c4.amp.psave)",
           "enable_input_gains": "Expose per-input Gain Trim sliders",
           "input_gain_protocol": "Input Gain Protocol",
-          "enable_parametric_eq": "Expose 5-Band Parametric EQ sliders, shelf selectors, and Reset button",
+          "mark_unavailable_on_offline": "Mark zones unavailable after 3 failed polls",
           "enable_push_events": "Enable experimental UDP push events (only if a free c4.sy.sub slot exists)",
-          "copy_to_all": "Copy these feature settings to all zones on this amplifier"
+          "copy_to_all": "Copy these feature settings to all zones on this amplifier",
+          "return_to_menu": "Return to options menu after saving"
         }
       },
       "parametric_eq": {
@@ -112,7 +113,8 @@
           "bass_shelf": "Bass Shelf Frequency",
           "treble_shelf": "Treble Shelf Frequency",
           "reset_defaults": "Reset EQ, Bass/Treble gains, and shelves to Composer defaults",
-          "copy_to_all": "Apply this EQ to all zones on this amplifier"
+          "copy_to_all": "Apply this EQ to all zones on this amplifier",
+          "return_to_menu": "Return to options menu after saving"
         }
       }
     }

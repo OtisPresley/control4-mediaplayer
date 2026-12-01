@@ -128,6 +128,96 @@ class Control4Card extends HTMLElement {
     return entry ? entry.entity_id : null;
   }
 
+  // Entities of the selected zone shown in the EQ & Audio Settings panel.
+  getZoneEqControls() {
+    const channel = this.getChannel(this.selectedZoneId);
+    if (!channel || !this._entityReg || !this._hass) return null;
+    const find = (suffix) => {
+      const entry = this._entityReg.find(e => e.unique_id && e.unique_id.endsWith(`_ch${channel}_${suffix}`));
+      return entry && this._hass.states[entry.entity_id] ? entry.entity_id : null;
+    };
+    const sliders = [
+      ['bass', 'Bass'], ['treble', 'Treble'], ['balance', 'Balance'],
+      ['peq_band_1_gain', 'EQ Band 1'], ['peq_band_2_gain', 'EQ Band 2'], ['peq_band_3_gain', 'EQ Band 3'],
+      ['peq_band_4_gain', 'EQ Band 4'], ['peq_band_5_gain', 'EQ Band 5'],
+    ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
+    const selects = [
+      ['output_mode', 'Output Mode'], ['bass_shelf_freq', 'Bass Shelf Frequency'], ['treble_shelf_freq', 'Treble Shelf Frequency'],
+    ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
+    const reset = find('reset_eq');
+    if (!sliders.length && !selects.length && !reset) return null;
+    return { sliders, selects, reset };
+  }
+
+  escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  renderEqPanel() {
+    const card = this.querySelector('ha-card');
+    if (!card) return;
+    const existing = this.querySelector('#eq-panel');
+    if (existing) existing.remove();
+    if (!this._eqOpen) return;
+    const controls = this.getZoneEqControls();
+    if (!controls) { this._eqOpen = false; return; }
+    const zoneName = this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || '';
+    const sliderHtml = controls.sliders.map(c => {
+      const st = this._hass.states[c.id];
+      const val = Number(st.state);
+      const num = Number.isFinite(val) ? val : 0;
+      const min = Number(st.attributes.min); const max = Number(st.attributes.max); const step = Number(st.attributes.step);
+      return `
+        <div class="eq-row">
+          <span class="eq-label">${this.escapeHtml(c.label)}</span>
+          <input class="vol-slider eq-ctl-number" type="range" data-entity="${this.escapeHtml(c.id)}"
+            min="${Number.isFinite(min) ? min : -12}" max="${Number.isFinite(max) ? max : 12}" step="${Number.isFinite(step) && step > 0 ? step : 1}" value="${num}">
+          <span class="eq-value">${num > 0 ? '+' : ''}${num}</span>
+        </div>`;
+    }).join('');
+    const selectHtml = controls.selects.map(c => {
+      const st = this._hass.states[c.id];
+      const options = (st.attributes.options || []).map(o =>
+        `<option value="${this.escapeHtml(o)}" ${o === st.state ? 'selected' : ''}>${this.escapeHtml(o)}</option>`).join('');
+      return `
+        <div style="margin-bottom: 10px;">
+          <label class="glass-label">${this.escapeHtml(c.label)}</label>
+          <select class="glass-select eq-ctl-select" data-entity="${this.escapeHtml(c.id)}">${options}</select>
+        </div>`;
+    }).join('');
+    const panel = document.createElement('div');
+    panel.id = 'eq-panel';
+    panel.className = 'eq-panel';
+    panel.innerHTML = `
+      <div class="eq-panel-header">
+        <div style="font-weight: bold; font-size: 15px;">EQ &amp; Audio Settings<span style="display:block; font-size: 11px; font-weight: normal; color: var(--text-color-secondary);">${this.escapeHtml(zoneName)}</span></div>
+        <button id="eq-close" class="power-btn" title="Close"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      ${selectHtml}
+      ${sliderHtml}
+      ${controls.reset ? `<button class="eq-reset" data-entity="${this.escapeHtml(controls.reset)}">Reset EQ to Defaults</button>` : ''}
+    `;
+    card.appendChild(panel);
+  }
+
+  isZoneOn(zoneState) {
+    return ['on', 'playing', 'paused', 'buffering', 'idle'].includes(zoneState?.state);
+  }
+
+  getMappedPlayerId(inputName = this.selectedInputName) {
+    const explicit = this._config?.mappings?.[inputName];
+    if (explicit) return explicit;
+    const zoneState = this._hass?.states?.[this.selectedZoneId];
+    const linked = zoneState?.attributes?.linked_input_entity_id;
+    if (linked) {
+      const currentSource = this._optimisticSources?.[this.selectedZoneId] || zoneState?.attributes?.source;
+      if (!inputName || currentSource === inputName) {
+        return linked;
+      }
+    }
+    return null;
+  }
+
   render(force = false) {
     try {
       if (!this._hass) return;
@@ -235,10 +325,13 @@ class Control4Card extends HTMLElement {
       const getZoneMute = (id) => this._optimisticMutes[id] !== undefined ? this._optimisticMutes[id] : this._hass.states[id]?.attributes?.is_volume_muted || false;
       
       const isMuted = getZoneMute(this.selectedZoneId);
-      const isOn = selectedZoneState?.state === 'on' || selectedZoneState?.state === 'playing';
+      const isUnavailable = selectedZoneState?.state === 'unavailable';
+      const isOn = this.isZoneOn(selectedZoneState);
       
-      // Get mapped player for media info
-      const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+      // Get mapped player for media info (config mapping or integration linked_input_entity_id)
+      const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
+      this._renderedMappedPlayerId = mappedPlayerId;
+      this._renderedUnavailable = isUnavailable;
       const mappedPlayerState = mappedPlayerId ? this._hass.states[mappedPlayerId] : null;
       const artwork = mappedPlayerState?.attributes?.entity_picture;
       
@@ -518,6 +611,29 @@ class Control4Card extends HTMLElement {
             margin-top: 8px;
           }
           
+          .glass-card { position: relative; }
+          .eq-panel {
+            position: absolute;
+            inset: 0;
+            z-index: 20;
+            overflow-y: auto;
+            padding: 20px;
+            box-sizing: border-box;
+            background-color: var(--card-background-color, #1c1c1c);
+            background-image: linear-gradient(var(--card-background-color, #1c1c1c), var(--card-background-color, #1c1c1c));
+            border-radius: inherit;
+            color: var(--text-color);
+          }
+          .eq-panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+          .eq-row { display: grid; grid-template-columns: 90px 1fr 44px; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; }
+          .eq-label { color: var(--text-color-secondary); }
+          .eq-value { text-align: right; font-variant-numeric: tabular-nums; }
+          .eq-reset {
+            width: 100%; margin-top: 12px; padding: 10px; border-radius: 8px; cursor: pointer;
+            background: var(--glass-bg); color: var(--text-color); border: 1px solid var(--border-color);
+          }
+          .eq-reset:hover { background: var(--glass-bg-hover); }
+
           .manual-fav-form {
             display: flex;
             flex-direction: column;
@@ -572,10 +688,16 @@ class Control4Card extends HTMLElement {
           
           <div class="card-content">
             <div class="header">
-              <div style="font-size: 18px; font-weight: bold; letter-spacing: 1px;">${this._config.title || 'Control4 Command Center'}</div>
-              <button id="power-btn" class="power-btn" title="Toggle Power">
-                <ha-icon icon="mdi:power"></ha-icon>
-              </button>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <div style="font-size: 18px; font-weight: bold; letter-spacing: 1px;">${this._config.title || 'Control4 Command Center'}</div>
+                ${isUnavailable ? `<span style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(244, 67, 54, 0.2); color: #ef5350; border: 1px solid rgba(244, 67, 54, 0.4);">Offline</span>` : ''}
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                ${this.getZoneEqControls() && !isUnavailable ? `<button id="eq-btn" class="power-btn" title="EQ &amp; Audio Settings"><ha-icon icon="mdi:tune-vertical"></ha-icon></button>` : ''}
+                <button id="power-btn" class="power-btn" title="${isUnavailable ? 'Zone Unavailable' : 'Toggle Power'}" ${isUnavailable ? 'disabled style="opacity: 0.4; cursor: not-allowed;"' : ''}>
+                  <ha-icon icon="mdi:power"></ha-icon>
+                </button>
+              </div>
             </div>
             
             <div class="card-grid">
@@ -749,6 +871,7 @@ class Control4Card extends HTMLElement {
       
       // 3. Bind events
       this.setupEvents();
+      this.renderEqPanel();
       
     } catch (e) {
       this.innerHTML = `
@@ -803,36 +926,16 @@ class Control4Card extends HTMLElement {
           entity_id: targetZoneId,
           volume_level: value / 100
         });
-      } else if (ev.target.id === 'eq-preset-select') {
-        const channel = this.getChannel(this.selectedZoneId);
-        const eqPresetEntity = channel ? this.findEntityByUniqueId(`_ch${channel}_eq_preset`) : null;
-        
-        if (eqPresetEntity) {
-          this._hass.callService('select', 'select_option', {
-            entity_id: eqPresetEntity,
-            option: ev.target.value
-          });
-        }
-      } else if (ev.target.id === 'bass-slider') {
-        const channel = this.getChannel(this.selectedZoneId);
-        const bassEntity = channel ? this.findEntityByUniqueId(`_ch${channel}_bass`) : null;
-        
-        if (bassEntity) {
-          this._hass.callService('number', 'set_value', {
-            entity_id: bassEntity,
-            value: parseFloat(ev.target.value)
-          });
-        }
-      } else if (ev.target.id === 'treble-slider') {
-        const channel = this.getChannel(this.selectedZoneId);
-        const trebleEntity = channel ? this.findEntityByUniqueId(`_ch${channel}_treble`) : null;
-        
-        if (trebleEntity) {
-          this._hass.callService('number', 'set_value', {
-            entity_id: trebleEntity,
-            value: parseFloat(ev.target.value)
-          });
-        }
+      } else if (ev.target.classList.contains('eq-ctl-number')) {
+        this._hass.callService('number', 'set_value', {
+          entity_id: ev.target.getAttribute('data-entity'),
+          value: parseFloat(ev.target.value)
+        });
+      } else if (ev.target.classList.contains('eq-ctl-select')) {
+        this._hass.callService('select', 'select_option', {
+          entity_id: ev.target.getAttribute('data-entity'),
+          option: ev.target.value
+        });
       }
     });
     
@@ -843,14 +946,10 @@ class Control4Card extends HTMLElement {
       } else if (ev.target.classList.contains('linked-vol-slider')) {
         const span = ev.target.nextElementSibling;
         if (span) span.textContent = `${ev.target.value}%`;
-      } else if (ev.target.id === 'bass-slider') {
-        const text = this.querySelector('#bass-text');
-        const val = ev.target.value;
-        if (text) text.textContent = `${val > 0 ? '+' : ''}${val}`;
-      } else if (ev.target.id === 'treble-slider') {
-        const text = this.querySelector('#treble-text');
-        const val = ev.target.value;
-        if (text) text.textContent = `${val > 0 ? '+' : ''}${val}`;
+      } else if (ev.target.classList.contains('eq-ctl-number')) {
+        const span = ev.target.nextElementSibling;
+        const val = Number(ev.target.value);
+        if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
       }
     });
     
@@ -860,6 +959,23 @@ class Control4Card extends HTMLElement {
       if (this._interactTimeout) clearTimeout(this._interactTimeout);
       this._interactTimeout = setTimeout(() => { this._userInteracting = false; }, 10000);
       
+      // EQ & Audio Settings panel
+      if (ev.target.closest('#eq-btn')) {
+        this._eqOpen = !this._eqOpen;
+        this.renderEqPanel();
+        return;
+      }
+      if (ev.target.closest('#eq-close')) {
+        this._eqOpen = false;
+        this.renderEqPanel();
+        return;
+      }
+      const eqReset = ev.target.closest('.eq-reset');
+      if (eqReset) {
+        this._hass.callService('button', 'press', { entity_id: eqReset.getAttribute('data-entity') });
+        return;
+      }
+
       // Power Button
       if (ev.target.closest('#power-btn')) {
         this._hass.callService('media_player', 'toggle', {
@@ -914,7 +1030,7 @@ class Control4Card extends HTMLElement {
       
       // Browse Media Button
       if (ev.target.closest('#browse-btn')) {
-        const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+        const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
         if (mappedPlayerId) {
           const event = new CustomEvent('hass-more-info', {
             detail: { entityId: mappedPlayerId },
@@ -944,7 +1060,7 @@ class Control4Card extends HTMLElement {
           const favorites = [...(this._config.favorites || JSON.parse(localStorage.getItem('control4_favorites') || '[]'))];
           
           const selectedInput = inputSelect.value;
-          const mappedPlayerId = this._config?.mappings?.[selectedInput];
+          const mappedPlayerId = this.getMappedPlayerId(selectedInput);
           
           // Check for duplicates (by name or command)
           const exists = favorites.some(f => f.name === nameInput.value || f.media_title === cmdInput.value);
@@ -1008,19 +1124,19 @@ class Control4Card extends HTMLElement {
       
       // Source Player Controls
       if (ev.target.closest('#prev-btn')) {
-        const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+        const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
         if (mappedPlayerId) this._hass.callService('media_player', 'media_previous_track', { entity_id: mappedPlayerId });
       }
       if (ev.target.closest('#play-btn')) {
-        const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+        const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
         if (mappedPlayerId) {
           const playerState = this._hass.states[mappedPlayerId];
-          const service = playerState.state === 'playing' ? 'media_pause' : 'media_play';
+          const service = playerState?.state === 'playing' ? 'media_pause' : 'media_play';
           this._hass.callService('media_player', service, { entity_id: mappedPlayerId });
         }
       }
       if (ev.target.closest('#next-btn')) {
-        const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+        const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
         if (mappedPlayerId) this._hass.callService('media_player', 'media_next_track', { entity_id: mappedPlayerId });
       }
       
@@ -1071,7 +1187,7 @@ class Control4Card extends HTMLElement {
   }
   
   saveFavorite() {
-    const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
+    const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
     const mappedPlayerState = mappedPlayerId ? this._hass.states[mappedPlayerId] : null;
     
     const favorites = [...(this._config.favorites || JSON.parse(localStorage.getItem('control4_favorites') || '[]'))];
@@ -1119,7 +1235,15 @@ class Control4Card extends HTMLElement {
     const getZoneMute = (id) => this._optimisticMutes[id] !== undefined ? this._optimisticMutes[id] : this._hass.states[id]?.attributes?.is_volume_muted || false;
     
     const isMuted = getZoneMute(this.selectedZoneId);
-    const isOn = selectedZoneState.state === 'on' || selectedZoneState.state === 'playing';
+    const isUnavailable = selectedZoneState.state === 'unavailable';
+    const isOn = this.isZoneOn(selectedZoneState);
+    const mappedPlayerId = this.getMappedPlayerId(this.selectedInputName);
+
+    // Full re-render if mapped player or offline availability changed
+    if (mappedPlayerId !== this._renderedMappedPlayerId || isUnavailable !== this._renderedUnavailable) {
+      this.render(true);
+      return;
+    }
     
     const volSlider = this.querySelector('#volume-slider');
     const volText = this.querySelector('#vol-text');
@@ -1141,7 +1265,6 @@ class Control4Card extends HTMLElement {
     }
     
     // Update media info dynamically
-    const mappedPlayerId = this._config?.mappings?.[this.selectedInputName];
     const mediaContainer = this.querySelector('#media-info-container');
     const cardBg = this.querySelector('.card-bg');
     const cardEl = this.querySelector('.glass-card');

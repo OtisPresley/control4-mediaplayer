@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.4.1] - 2026-12-01
+
+### ✨ Added
+- 🎛️ **Lovelace Card EQ & Audio Settings Modal**: Added a compact `mdi:tune-vertical` button in the card header (shown when the selected zone has EQ/audio entities and is online) that opens an opaque overlay panel for **Output Mode**, **Bass/Treble Shelf Frequency**, **Bass/Treble/Balance**, **EQ Bands 1–5**, and **Reset EQ to Defaults** without adding height or clutter to the card.
+- 🔄 **Options Flow Menu Navigation**: Added a **Return to options menu after saving** (`return_to_menu`) toggle to all four Options Flow sub-menus (**Zone Settings**, **Inputs & Linked Media Players**, **Hardware, EQ & Polling Features**, and **5-Band Parametric EQ & Shelves**).
+
+### ⚡ Improved
+- 🗂️ **Reorganized Options Flow**: Moved `source_list` (Input Names) into **Inputs & Linked Media Players**, moved `enable_eq` into **Hardware, EQ & Polling Features**, removed the legacy `input_gains` text box (replaced by per-input Gain Trim `number` entities), and kept **Zone Settings** focused on zone name, power-on volume, and UDP timeout.
+- 🎨 **Lovelace Companion Card**: Added automatic fallback to `attributes.linked_input_entity_id` when no manual card mapping is configured, and added an **Offline** badge with a disabled power button when a zone is `unavailable`.
+
+### 🐛 Fixed
+- 🧵 **Event Loop Thread-Safety (`async_write_ha_state`)**: Decorated `_handle_linked_state_change` and `_handle_push_frame` in `media_player.py` with `@callback` from `homeassistant.core` so Home Assistant executes them on the asyncio event loop instead of an executor thread, eliminating startup thread-safety warnings.
+- ⏯️ **Card Active-Zone Detection & Dead Listeners**: Fixed `isZoneOn()` to recognize `paused`, `buffering`, and `idle` linked-player states, and removed dead `#eq-preset-select` / `#bass-slider` / `#treble-slider` handlers from `control4-mediaplayer-card.js`.
+
+---
+
 ## [2.4.0] - 2026-12-01
 
 ### ✨ Added

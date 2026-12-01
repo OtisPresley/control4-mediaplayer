@@ -22,6 +22,12 @@ except ImportError:
         from homeassistant.helpers.entity import DeviceInfo
 
 try:
+    from homeassistant.core import callback
+except ImportError:
+    def callback(func):  # type: ignore[misc]
+        return func
+
+try:
     from homeassistant.helpers.event import async_track_state_change_event
 except ImportError:
     async_track_state_change_event = None  # type: ignore[assignment]
@@ -255,10 +261,12 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
                 self._handle_linked_state_change,
             )
 
+    @callback
     def _handle_linked_state_change(self, _event) -> None:
         if getattr(self, "entity_id", None):
             self.async_write_ha_state()
 
+    @callback
     def _handle_push_frame(self, parsed: dict) -> None:
         """Apply an unsolicited `0t` frame targeting this zone immediately."""
         if parsed.get("zone") != int(self._channel):
