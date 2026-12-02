@@ -41,17 +41,19 @@ except ImportError:
         """Fallback for test environments without ExtraStoredData."""
 
 from .const import (
+    CONF_AMP_TYPE,
     CONF_AUTO_NAME_LINKED_INPUTS,
     CONF_ENABLE_PUSH_EVENTS,
     CONF_FORWARD_LINKED_TRANSPORT,
     CONF_MARK_UNAVAILABLE,
+    DEFAULT_AMP_TYPE,
     DOMAIN,
     OFFLINE_FAILURE_THRESHOLD,
     get_entity_name,
     get_unique_id,
     parse_input_links,
 )
-from .control4Amp import control4AmpChannel
+from .control4Amp import AmpChannel
 from .manager import zone_state
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,13 +69,23 @@ _BASE_FEATURES = (
 )
 
 
-def build_device_info(host: str, amp_label: str, detected: dict | None = None) -> DeviceInfo:
-    """Build DeviceInfo preserving v27 identifiers/name while enriching model/fw/MAC when known."""
+def build_device_info(
+    host: str,
+    amp_label: str,
+    detected: dict | None = None,
+    manager=None,
+) -> DeviceInfo:
+    """Build DeviceInfo preserving v27 identifiers/name while dynamically setting manufacturer/model/fw/MAC."""
+    mgr_mfr = getattr(manager, "manufacturer", None)
+    manufacturer = (detected or {}).get("manufacturer") or (mgr_mfr if isinstance(mgr_mfr, str) else "Control4")
+    mgr_model = getattr(manager, "default_model", None)
+    model = (detected or {}).get("model") or (mgr_model if isinstance(mgr_model, str) else "Matrix Amplifier")
+
     kwargs: dict = {
         "identifiers": {(DOMAIN, f"v27_{host}_main_amp")},
         "name": amp_label,
-        "manufacturer": "Control4",
-        "model": (detected or {}).get("model") or "Matrix Amplifier",
+        "manufacturer": manufacturer,
+        "model": model,
     }
     if detected and detected.get("sw_version"):
         kwargs["sw_version"] = detected["sw_version"]
@@ -145,7 +157,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         _attr_device_class = MediaPlayerDeviceClass.SPEAKER
 
     def __init__(self, host, port, channel, zone_custom_name, config_entry, manager, detected_info=None):
-        self._amp = control4AmpChannel(manager, channel)
+        self._amp = AmpChannel(manager, channel)
         self._host, self._port, self._channel = host, port, channel
         self._config_entry = config_entry
 
@@ -162,7 +174,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         # Maintaining the v27_ prefix as explicitly requested by the user
         self._attr_unique_id = get_unique_id(host, channel)
 
-        self._attr_device_info = build_device_info(host, amp_label, detected_info)
+        self._attr_device_info = build_device_info(host, amp_label, detected_info, manager)
 
         raw_sources = config_entry.data.get("source_list", "")
         self._base_source_list = [s.strip() for s in raw_sources.split("\n") if s.strip()]
@@ -268,13 +280,13 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
 
     @callback
     def _handle_push_frame(self, parsed: dict) -> None:
-        """Apply an unsolicited `0t` frame targeting this zone immediately."""
+        """Apply an unsolicited `0t` frame (`c4.amp.*` or `c4.asw.*`) targeting this zone immediately."""
         if parsed.get("zone") != int(self._channel):
             return
-        cmd = parsed.get("command")
+        cmd = parsed.get("command") or ""
         vals = parsed.get("values") or []
         changed = False
-        if cmd == "c4.amp.out" and vals:
+        if cmd.endswith(".out") and vals:
             inp = vals[0]
             self._has_live_state = True
             self._state = STATE_ON if inp != 0 else STATE_OFF
@@ -283,13 +295,13 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
                 eff = self._effective_source_list()
                 self._source = eff[inp - 1] if inp <= len(eff) else f"Input {inp}"
             changed = True
-        elif cmd == "c4.amp.chvol" and vals:
+        elif cmd.endswith(".chvol") and vals:
             vol = max(0.0, min(1.0, (vals[0] - 155) / 100.0))
             if not (self._muted and vol == 0.0 and self._amp._volume_mute_fallback):
                 self._volume = vol
                 self._amp._volume = vol
                 changed = True
-        elif cmd == "c4.amp.mute" and vals:
+        elif cmd.endswith(".mute") and vals:
             self._muted = vals[0] == 1
             changed = True
         if changed:
@@ -389,6 +401,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
             "channel": self._channel,
             "host": self._host,
             "port": self._port,
+            "amp_type": self._config_entry.data.get(CONF_AMP_TYPE, DEFAULT_AMP_TYPE),
         }
         linked = self._current_linked_entity_id()
         if linked:
@@ -431,23 +444,22 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         if self._volume > max_vol:
             self._volume = max_vol
 
-        # 2. Pre-load the correct play volume into the amp BEFORE waking it from
-        #    power save. This ensures the register is already at the right level
-        #    the instant the amp resumes routing, preventing any volume blast.
-        await self._amp.async_set_volume(self._volume)
-
-        # 3. Wake the system out of power save (amp now resumes at the correct volume)
-        await self._amp._manager.async_set_power_save(False)
-
-        # 4. Route the input to start playing
+        # 2. Resolve target physical input and run hardware-appropriate turn-on sequence
+        #    (Control4 preloads chvol -> wakes psave -> routes out;
+        #     Matrix Switch sets chvol -> routes asw.out;
+        #     Episode wakes powerstatus:1 -> routes outputsource1 -> unmutes -> sets outputvol)
         idx = self._resolve_source_index(self._source) if self._source else None
         if idx is None:
             idx = 1
         self._amp._source = idx
-        await self._amp.async_set_source(idx)
+        await self._amp.async_turn_on(volume=self._volume)
 
         self._state = STATE_ON
-        if self._volume > 0 and self._muted and self._amp._volume_mute_fallback:
+        supports_fallback = getattr(self._amp._manager, "supports_volume_mute_fallback", True)
+        if supports_fallback is False:
+            # Episode turn-on explicitly sends set_muteoutput: "0"
+            self._muted = False
+        elif self._volume > 0 and self._muted and self._amp._volume_mute_fallback:
             self._muted = False
         self._update_link_subscription()
         self.async_write_ha_state()
@@ -634,7 +646,12 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
 
         self._update_link_subscription()
 
-        if self._enable_push and hasattr(self._amp._manager, "get_or_create_push_listener"):
+        supports_push = getattr(self._amp._manager, "supports_push_events", True)
+        if (
+            self._enable_push
+            and supports_push is not False
+            and hasattr(self._amp._manager, "get_or_create_push_listener")
+        ):
             listener = self._amp._manager.get_or_create_push_listener()
             self._push_cb = self._handle_push_frame
             listener.add_callback(self._push_cb)

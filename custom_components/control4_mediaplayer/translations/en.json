@@ -1,17 +1,29 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Connect to Control4 Amplifier",
-        "description": "Enter the connection details for your Matrix Amplifier.",
+        "title": "Connect to Amplifier or Matrix Switch",
+        "description": "Select a discovered amplifier on your LAN or enter its IP address manually. Leave Hardware Type on Auto-Detect to probe the device automatically.",
         "data": {
+          "discovered_host": "Discovered Device on LAN",
           "host": "IP Address",
+          "amp_type": "Hardware Type"
+        }
+      },
+      "details": {
+        "title": "Configure Hardware Details",
+        "description": "Verify connection settings, zone count, and physical input names.",
+        "data": {
           "port": "Port",
-          "name": "Amplifier Name (Optional)",
+          "username": "Username",
+          "password": "Password",
+          "name": "Device Name (Optional)",
           "amp_size": "Model / Zone Count",
           "source_list": "Input Names (One per line)",
           "enable_eq": "Enable Treble/Bass/Balance EQ Controls",
-          "udp_timeout": "UDP Timeout"
+          "enable_dsp_preset": "Expose per-zone Episode DSP Preset Selector",
+          "udp_timeout": "Command Timeout (seconds)"
         }
       },
       "zones": {
@@ -25,12 +37,28 @@
           "zone5": "Zone 5",
           "zone6": "Zone 6",
           "zone7": "Zone 7",
-          "zone8": "Zone 8"
+          "zone8": "Zone 8",
+          "zone9": "Zone 9",
+          "zone10": "Zone 10",
+          "zone11": "Zone 11",
+          "zone12": "Zone 12",
+          "zone13": "Zone 13",
+          "zone14": "Zone 14",
+          "zone15": "Zone 15",
+          "zone16": "Zone 16"
         }
       }
     },
+    "error": {
+      "invalid_host": "Please enter a valid IP address or hostname.",
+      "cannot_auto_detect": "Could not auto-detect hardware at this IP. Verify the device is powered on and reachable, or select the Hardware Type manually.",
+      "cannot_connect": "Could not connect to the amplifier. Verify the IP address and port.",
+      "invalid_auth": "Invalid Episode username or password."
+    },
     "abort": {
-      "bulk_add_success": "All zones have been added successfully."
+      "bulk_add_success": "All zones have been added successfully.",
+      "already_configured": "This zone is already configured.",
+      "not_supported": "Device is not a supported amplifier or audio matrix switch."
     }
   },
   "options": {
@@ -50,8 +78,10 @@
         "data": {
           "zone_custom_name": "Zone Name",
           "on_volume": "Power On Volume (0-100)",
-          "udp_timeout": "UDP Timeout",
-          "copy_timeout_to_all": "Copy UDP timeout to all zones on this amplifier",
+          "username": "Episode Username",
+          "password": "Episode Password",
+          "udp_timeout": "Command Timeout (seconds)",
+          "copy_timeout_to_all": "Copy timeout to all zones on this device",
           "return_to_menu": "Return to options menu after saving"
         }
       },
@@ -60,6 +90,7 @@
         "description": "Name your physical inputs (one per line) and optionally link them to Home Assistant media_player entities to mirror now-playing metadata, artwork, playback state, and seek/transport controls.",
         "data": {
           "source_list": "Input Names (One per line)",
+          "refresh_episode_input_names": "Refresh input names from Episode amplifier",
           "link_input_1": "Input 1 Media Player",
           "link_input_2": "Input 2 Media Player",
           "link_input_3": "Input 3 Media Player",
@@ -68,9 +99,17 @@
           "link_input_6": "Input 6 Media Player",
           "link_input_7": "Input 7 Media Player",
           "link_input_8": "Input 8 Media Player",
+          "link_input_9": "Input 9 Media Player",
+          "link_input_10": "Input 10 Media Player",
+          "link_input_11": "Input 11 Media Player",
+          "link_input_12": "Input 12 Media Player",
+          "link_input_13": "Input 13 Media Player",
+          "link_input_14": "Input 14 Media Player",
+          "link_input_15": "Input 15 Media Player",
+          "link_input_16": "Input 16 Media Player",
           "auto_name_linked_inputs": "Use linked player friendly names in source list",
           "forward_linked_transport": "Forward play/pause/stop/skip commands to linked player",
-          "copy_to_all": "Copy input names and linked players to all zones on this amplifier",
+          "copy_to_all": "Copy input names and linked players to all zones on this device",
           "return_to_menu": "Return to options menu after saving"
         }
       },
@@ -79,15 +118,16 @@
         "description": "All options below are opt-in and default to standard non-breaking behavior.",
         "data": {
           "enable_eq": "Enable Treble/Bass/Balance EQ Controls",
-          "poll_eq_state": "Read live Bass, Treble, and Balance from the amplifier",
+          "poll_eq_state": "Read live Bass, Treble, and Balance from the device",
           "enable_parametric_eq": "Expose 5-Band Parametric EQ sliders, shelf selectors, and Reset button",
+          "enable_dsp_preset": "Expose per-zone Episode DSP Preset selector (Flat / Classic / Pop / Rock / Jazz)",
           "enable_output_mode": "Expose per-zone Output Mode selector (Stereo / Mono / Bridged)",
-          "enable_power_save_switch": "Expose chassis Power Save switch (c4.amp.psave)",
-          "enable_input_gains": "Expose per-input Gain Trim sliders",
+          "enable_power_save_switch": "Expose chassis Power Save / Standby switch",
+          "enable_input_gains": "Expose per-input Gain / Volume sliders",
           "input_gain_protocol": "Input Gain Protocol",
           "mark_unavailable_on_offline": "Mark zones unavailable after 3 failed polls",
           "enable_push_events": "Enable experimental UDP push events (only if a free c4.sy.sub slot exists)",
-          "copy_to_all": "Copy these feature settings to all zones on this amplifier",
+          "copy_to_all": "Copy these feature settings to all zones on this device",
           "return_to_menu": "Return to options menu after saving"
         }
       },
@@ -126,19 +166,19 @@
     },
     "send_raw_command": {
       "name": "Send Raw Command",
-      "description": "Send a raw hexadecimal string to the Control4 amplifier."
+      "description": "Send a raw command string or JSON payload to the amplifier or matrix switch."
     },
     "turn_on_with_source": {
       "name": "Turn On With Linked Source",
-      "description": "Turn on the target Control4 zone and route it to the physical input linked to another media_player entity."
+      "description": "Turn on the target zone and route it to the physical input linked to another media_player entity."
     },
     "set_route": {
       "name": "Set Route",
-      "description": "Route a physical Control4 amplifier input to an output zone by index (0 disconnects)."
+      "description": "Route a physical input to an output zone by index (0 disconnects)."
     },
     "set_protocol_debug": {
       "name": "Set Protocol Debug Logging",
-      "description": "Enable or disable verbose UDP packet logging at runtime."
+      "description": "Enable or disable verbose UDP/TCP protocol logging at runtime."
     },
     "set_parametric_eq": {
       "name": "Set Parametric EQ",

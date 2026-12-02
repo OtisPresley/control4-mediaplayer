@@ -6,6 +6,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    AMP_TYPE_EPISODE_AMP,
     CONF_ENABLE_PUSH_EVENTS,
     CONF_INPUT_GAIN_PROTOCOL,
     DEFAULT_UDP_TIMEOUT,
@@ -14,7 +15,7 @@ from .const import (
     PREFIX,
 )
 from .frontend import async_register_frontend
-from .manager import Control4Manager, set_protocol_debug
+from .manager import _EPISODE_CLIENTS, create_amp_manager, set_protocol_debug
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     dev_reg = dr.async_get(hass)
     prefix = PREFIX
 
-    # Registry cleanup logic remains exactly as is
+    # Legacy pre-v27 registry cleanup scoped to this domain
     entities_to_remove = [
         entity.entity_id
         for entity in ent_reg.entities.values()
@@ -52,15 +53,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device.id
         for device in dev_reg.devices
         if any(
-            identifier[0] == DOMAIN and not str(identifier[1]).startswith(prefix) for identifier in device.identifiers
+            identifier[0] == DOMAIN and not str(identifier[1]).startswith(prefix)
+            for identifier in device.identifiers
         )
     ]
     for device_id in devices_to_remove:
         dev_reg.async_remove_device(device_id)
 
-    # Initialize Control4Manager
     host = entry.data.get("host")
-    port = entry.data.get("port", 8750)
     amp_label = entry.data.get("name", "Matrix Amp")
     udp_timeout = float(entry.data.get("udp_timeout", DEFAULT_UDP_TIMEOUT))
 
@@ -69,13 +69,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, data={**entry.data, "udp_timeout": udp_timeout})
         _LOGGER.info("Control4: migrated entry %s, saved udp_timeout default %.2f", entry.entry_id, udp_timeout)
 
-    _LOGGER.info("Control4: manager for %s:%s using UDP timeout %.2f seconds", host, port, udp_timeout)
-
     hass.data.setdefault(DOMAIN, {})
-    manager = Control4Manager(host, port, udp_timeout)
+    manager = create_amp_manager(entry.data)
+    _LOGGER.info(
+        "Initialized %s manager for %s:%s (timeout %.2fs)",
+        manager.amp_type,
+        host,
+        manager.port,
+        manager.timeout,
+    )
+
     detected_info = await manager.async_device_info()
     digital_inputs: dict[int, bool] = {}
-    if entry.data.get("channel") == 1 and detected_info:
+    if entry.data.get("channel") == 1 and detected_info and manager.amp_type != AMP_TYPE_EPISODE_AMP:
         raw_sources = entry.data.get("source_list", "")
         src_count = max(len([s for s in raw_sources.split("\n") if s.strip()]), 4)
         digital_inputs = await manager.async_get_digital_inputs(min(src_count, 8))
@@ -86,30 +92,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "digital_inputs": digital_inputs,
     }
 
-    # Optional unsolicited 0t push event listener (off by default)
-    if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False):
+    # Optional unsolicited 0t push event listener (Control4 UDP hardware only, off by default)
+    if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False) and manager.supports_push_events:
         listener = manager.get_or_create_push_listener()
         await listener.async_start(manager)
 
-    # Keep device name in sync and enrich model/firmware when detected
+    # Keep device name, manufacturer, model, and firmware in sync when detected
     device = dev_reg.async_get_device_by_identifier((DOMAIN, f"v27_{host}_main_amp"), entry.entry_id)
     if device:
         update_kwargs: dict = {}
+        expected_mfr = detected_info.get("manufacturer") or manager.manufacturer
+        expected_model = detected_info.get("model") or manager.default_model
         if device.name != amp_label:
             update_kwargs["name"] = amp_label
-        if detected_info.get("model") and device.model != detected_info["model"]:
-            update_kwargs["model"] = detected_info["model"]
+        if expected_mfr and getattr(device, "manufacturer", None) != expected_mfr:
+            update_kwargs["manufacturer"] = expected_mfr
+        if expected_model and device.model != expected_model:
+            update_kwargs["model"] = expected_model
         if detected_info.get("sw_version") and device.sw_version != detected_info["sw_version"]:
             update_kwargs["sw_version"] = detected_info["sw_version"]
         if update_kwargs:
             _LOGGER.info("Updating device registry metadata for %s: %s", amp_label, update_kwargs)
             dev_reg.async_update_device(device.id, **update_kwargs)
 
-    # Apply input gains from config entry (only do it once for Channel 1)
-    if entry.data.get("channel") == 1:
+    # Apply legacy startup input gains from config entry (Channel 1 only)
+    if entry.data.get("channel") == 1 and manager.supports_input_gains:
         input_gains_str = entry.data.get("input_gains", "")
         if input_gains_str:
-            protocol = entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY)
+            protocol = (
+                "episode"
+                if manager.amp_type == AMP_TYPE_EPISODE_AMP
+                else entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY)
+            )
             _LOGGER.info("Applying input gains for %s (protocol=%s)", amp_label, protocol)
             gains = input_gains_str.split("\n")
             for i, gain in enumerate(gains):
@@ -141,19 +155,20 @@ def _register_services(hass: HomeAssistant) -> None:
 
         async def handle_party_mode(call):
             source = call.data.get("source")
-            volume = call.data.get("volume", 50)
+            volume = float(call.data.get("volume", 50))
             for current_entry in hass.config_entries.async_entries(DOMAIN):
-                if current_entry.entry_id in hass.data.get(DOMAIN, {}):
-                    manager = hass.data[DOMAIN][current_entry.entry_id]["manager"]
-                    channel = current_entry.data.get("channel")
-                    source_list = current_entry.data.get("source_list", "").split("\n")
-                    sources = [s.strip() for s in source_list if s.strip()]
-                    if source in sources:
-                        idx = sources.index(source) + 1
-                        await manager.async_send_command("c4.amp.psave 00 00")
-                        await manager.async_send_command(f"c4.amp.out {channel:02x} {idx:02x}")
-                        vol_hex = f"{int(volume + 155):02x}"
-                        await manager.async_send_command(f"c4.amp.chvol {channel:02x} {vol_hex}")
+                store = hass.data.get(DOMAIN, {}).get(current_entry.entry_id)
+                if not store:
+                    continue
+                manager = store["manager"]
+                channel = current_entry.data.get("channel")
+                source_list = current_entry.data.get("source_list", "").split("\n")
+                sources = [s.strip() for s in source_list if s.strip()]
+                if source in sources:
+                    idx = sources.index(source) + 1
+                    mp = store.get("media_player")
+                    target_pct = min(volume, mp.max_volume * 100.0) if mp is not None else volume
+                    await manager.async_turn_zone_on(channel, idx, volume_pct=target_pct)
 
         hass.services.async_register(DOMAIN, "party_mode", handle_party_mode)
 
@@ -223,9 +238,10 @@ def _register_services(hass: HomeAssistant) -> None:
                 entity = ent_reg.async_get(entity_id)
                 if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
                     store = hass.data[DOMAIN][entity.config_entry_id]
+                    manager = store["manager"]
                     mp = store.get("media_player")
-                    if mp is not None:
-                        await store["manager"].async_set_parametric_eq(mp._channel, bands)
+                    if mp is not None and getattr(manager, "supports_parametric_eq", False):
+                        await manager.async_set_parametric_eq(mp._channel, bands)
 
         hass.services.async_register(DOMAIN, "set_parametric_eq", handle_set_parametric_eq)
 
@@ -237,9 +253,10 @@ def _register_services(hass: HomeAssistant) -> None:
                 entity = ent_reg.async_get(entity_id)
                 if entity and entity.config_entry_id in hass.data.get(DOMAIN, {}):
                     store = hass.data[DOMAIN][entity.config_entry_id]
+                    manager = store["manager"]
                     mp = store.get("media_player")
-                    if mp is not None:
-                        await store["manager"].async_reset_parametric_eq(mp._channel)
+                    if mp is not None and getattr(manager, "supports_parametric_eq", False):
+                        await manager.async_reset_parametric_eq(mp._channel)
 
         hass.services.async_register(DOMAIN, "reset_parametric_eq", handle_reset_parametric_eq)
 
@@ -254,8 +271,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok and entry.entry_id in hass.data.get(DOMAIN, {}):
         store = hass.data[DOMAIN].pop(entry.entry_id)
-        if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False):
-            manager = store.get("manager")
-            if manager and hasattr(manager, "get_or_create_push_listener"):
+        manager = store.get("manager")
+        if entry.data.get(CONF_ENABLE_PUSH_EVENTS, False) and getattr(manager, "supports_push_events", False):
+            if hasattr(manager, "get_or_create_push_listener"):
                 await manager.get_or_create_push_listener().async_stop()
+        if getattr(manager, "amp_type", None) == AMP_TYPE_EPISODE_AMP:
+            still_loaded = any(
+                getattr(s.get("manager"), "host", None) == manager.host
+                and getattr(s.get("manager"), "port", None) == manager.port
+                for s in hass.data.get(DOMAIN, {}).values()
+            )
+            if not still_loaded:
+                await manager.async_close()
+                _EPISODE_CLIENTS.pop((manager.host, manager.port), None)
     return unload_ok

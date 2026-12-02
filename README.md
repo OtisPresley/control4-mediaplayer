@@ -8,24 +8,25 @@
 [![HACS](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/hacs.yaml?branch=main&label=HACS)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/hacs.yaml)
 [![CI](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/ci.yaml?branch=main&event=push)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/ci.yaml)
 
-Control4 Matrix Amplifier custom integration for [Home Assistant](https://www.home-assistant.io/).  
-This integration allows you to use your matrix amplifier without a Control4 Controller and turn its physical audio channels/zones into premium `media_player` entities in Home Assistant.
+Control4 & Episode Multi-Zone Audio custom integration for [Home Assistant](https://www.home-assistant.io/).  
+Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4 Audio Matrix Switches** (`C4-16ZAMSV3-B`), and **Episode Response DSP Amplifiers** (`EA-RSP-2D`, `EA-RSP-8D`, `EA-RSP-12D`, `EA-RSP-16D`) locally without a Control4 Controller, turning every physical audio zone into a native Home Assistant `media_player` entity.
 
 ---
 
 ## Table of Contents
+- [Supported Hardware](#supported-hardware)
 - [Highlights](#highlights)
 - [Installation](#installation)
   - [HACS (Recommended)](#hacs-recommended)
   - [Manual Install](#manual-install)
 - [How It Works (Under the Hood)](#how-it-works-under-the-hood)
-  - [Instant UDP Command Engine](#1-instant-udp-command-engine)
+  - [Instant UDP & Persistent TCP Command Engines](#1-instant-udp--persistent-tcp-command-engines)
   - [Passive State & Volume Restoration](#2-passive-state--volume-restoration)
   - [Glitch-Free Software Max Volume Capping](#3-glitch-free-software-max-volume-capping)
   - [Hardware-Fallback Native Muting](#4-hardware-fallback-native-muting)
-  - [Dynamic EQ Control Sliders](#5-dynamic-eq-control-sliders)
+  - [Dynamic EQ, 5-Band PEQ & Episode DSP Presets](#5-dynamic-eq-5-band-peq--episode-dsp-presets)
 - [Configuration & Usage](#configuration--usage)
-  - [Initial Setup](#initial-setup)
+  - [Zero-IP Auto-Discovery & Initial Setup](#initial-setup)
   - [Managing Zone Options](#managing-zone-options-options-flow)
 - [Custom Lovelace Companion Card](#custom-lovelace-companion-card)
 - [Services](#services)
@@ -38,14 +39,24 @@ This integration allows you to use your matrix amplifier without a Control4 Cont
 
 ---
 
+## Supported Hardware
+
+| Hardware Family | Example Models | Protocol & Default Port | Key Capabilities |
+|---|---|---|---|
+| **Control4 Matrix Amplifier** (`control4_amp`) | `C4-8AMP1-B`, `C4-16AMP3-B` | UDP `:8750` (`0s2a<seq>`, `c4.amp.*`) | Routing, Volume, Mute, Bass/Treble/Balance, 5-Band PEQ & Shelves, Output Mode, Power Save, Input Gains, `0t` Push Events |
+| **Control4 Audio Matrix Switch** (`control4_matrix`) | `C4-16ZAMSV3-B`, `C4-8ZAMS` | UDP `:8750` (`0s17<seq>`, `c4.asw.*`) | 8/16-Zone Routing, Volume, Mute, Bass/Treble/Balance, Input Gains, `0t` Push Events (amp-only `psave`/`chmode`/PEQ gated) |
+| **Episode Response DSP Amplifier** (`episode_amp`) | `EA-RSP-2D`, `8D`, `12D`, `16D` | Persistent TCP JSON `:8080` (`\x00`-framed) | 1/4/6/8/16-Zone Routing, Volume, Mute, DSP Presets (`Flat`/`Classic`/`Pop`/`Rock`/`Jazz`), Output Mode (`Stereo`/`Mono`/`Bridged`), Standby/Power Save, Input Volume, Live Zone & Input Name Prefill |
+
+---
+
 ## Highlights
 
-* 🚀 **Instant UDP Command Execution**: Matched UDP responses in 1-2ms, eliminating the legacy 2.0s delays!
-* 🎛️ **Optional Per-Zone EQ Sliders**: Dynamically control Treble, Bass, and Balance directly from your dashboard!
+* 🔍 **Zero-IP Auto-Discovery**: Automatically discovers Control4 & Episode amplifiers via Home Assistant DHCP (`00:0F:FF` OUI / `ea-rsp-*`), UDP `:8750` `c4.sy.info` broadcast, and SDDP `:1902`—and probes any entered IP to detect hardware family, model, firmware, zone count (`1/4/6/8/16`), and Episode zone/input names automatically!
+* 🚀 **Instant UDP & Persistent TCP Engines**: Sub-5ms matched UDP responses for Control4 hardware and a shared per-chassis locked persistent TCP JSON client with balanced-brace streaming for Episode Response DSP amplifiers.
+* 🎛️ **Per-Zone EQ, 5-Band PEQ & Episode DSP Presets**: Control Bass/Treble/Balance and 5-band Parametric EQ on Control4 hardware, or select verified DSP Presets (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`) on Episode amplifiers directly from Home Assistant or the bundled Lovelace card modal.
 * 💾 **Bulletproof State Persistence**: Full support for Home Assistant's `RestoreEntity` and `RestoreNumber` engines. All configuration sliders and player states are perfectly preserved across HA reboots without active playback interruptions.
-* 🔄 **Reload-Free Audio Adjustments**: Make adjustments to limits and EQ settings instantly without integration reloads or active zones shutting down.
 * 🔊 **Glitch-Free Volume Capping**: Software-enforced volume capping during playback completely eliminates transient spikes to max volume.
-* 🧹 **Automatic Registry Cleaner**: Purges orphan and ghost entities programmatically when EQ settings are disabled or upgraded.
+* 🧹 **Capability-Aware Registry Cleaner**: Automatically gates unsupported menus/entities per hardware family and purges disabled entities from Home Assistant's entity registry.
 
 ---
 
@@ -79,9 +90,10 @@ After installation, restart Home Assistant and add the integration:
 
 This integration is engineered specifically to extract maximum performance from the Control4 Matrix Amplifier's serial-over-UDP protocol.
 
-### 1. Instant UDP Command Engine
-Legacy integrations suffered from a mandatory 2.0-second delay per network command due to active socket polling. This integration utilizes a **Prefix Response Matching** algorithm. When Home Assistant sends a command (`0s2aXX...`), it generates a matching response prefix (`0r2aXX...`). The UDP receiver instantly intercepts and matches the corresponding amplifier response.
-* **Result**: Latency is reduced from 2,000ms to **1–2ms** per command, offering instantaneous response times when adjusting sliders, muting, or switching sources.
+### 1. Instant UDP & Persistent TCP Command Engines
+Legacy integrations suffered from a mandatory 2.0-second delay per network command due to active socket polling:
+* **Control4 UDP (`8750`)**: Uses non-repeating sequence numbers (`0s2a<seq>` for Matrix Amps, `0s17<seq>` for Audio Matrix Switches) with instant `0r...` prefix matching (`1–2ms` per command).
+* **Episode Response TCP (`8080`)**: Uses a shared per-chassis locked persistent TCP client with `\x00`-terminated UTF-8 JSON framing, balanced-brace stream extraction (handling coalesced frames and unsolicited pushes), automatic reconnect/re-login on EOF or `status: 402`, and standby `status: 700` handling.
 
 ### 2. Passive State & Volume Restoration
 Rebooting Home Assistant can often disrupt active audio playback. We resolved this by inheriting from Home Assistant's native **`RestoreEntity`** and **`RestoreNumber`** engines.
@@ -98,40 +110,35 @@ To offer the cleanest audio cut, the integration uses a two-tiered muting system
 1. **Native Muting**: Sends `c4.amp.mute {channel} 01` (mute) or `00` (unmute).
 2. **Software Fallback**: If the physical amplifier returns an unsupported error (`n01`) or times out, the integration automatically falls back to volume-based muting, instantly setting the hardware channel volume to 0% (hex value `9b`) and restoring it to the previous active level upon unmuting.
 
-### 5. Dynamic EQ Control Sliders
-When toggled on in the Options Flow, three `Number` entities are generated per zone:
-* 🔊 **Treble Slider**: `-12dB` to `+12dB` range.
-* 🔊 **Bass Slider**: `-12dB` to `+12dB` range.
-* 🔊 **Balance Slider**: `-10` (Left) to `+10` (Right) range (where `0` is center).
+### 5. Dynamic EQ, 5-Band PEQ & Episode DSP Presets
+* **Control4 Matrix Amps & Switches**: Optional per-zone **Treble** (`-12` to `+12 dB`), **Bass** (`-12` to `+12 dB`), and **Balance** (`-10` to `+10`) sliders encoded as 8-bit two's-complement hex bytes, plus full **5-Band Parametric EQ & Bass/Treble Shelf Crossovers** on Control4 Matrix Amplifiers.
+* **Episode Response DSP Amplifiers**: Per-zone **DSP Preset** `select` entity (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz` via `get_dsppreset` / `set_dsppreset`) and live-polled **Output Mode** (`Stereo` / `Mono Summed` / `Bridged Mono` via `bridgemode` + `stereomono`).
 
-#### Hardware Protocol Mechanics:
-The Control4 Matrix Amplifier expects EQ values as standard **8-bit signed two's complement hex bytes** (e.g., `-5` -> `fb`, `3` -> `03`, `0` -> `00`). The integration translates these ranges automatically on the fly. 
-
-If EQ controls are toggled **OFF**, the integration automatically contacts Home Assistant's `entity_registry` and programmatically purges them from the database, preventing ugly, ghost "unavailable" entities from cluttering your dashboard. Since the settings are saved on the physical hardware chips, whatever values you set will persist perfectly!
+If any optional audio entities are toggled **OFF** (or unsupported by the hardware family), the integration automatically removes them from Home Assistant's `entity_registry` so ghost `unavailable` entities never clutter your dashboard.
 
 ---
 
 ## Configuration & Usage
 
 ### Initial Setup
-1. Navigate to **Settings > Devices & Services**.
-2. Click **Add Integration** and search for **Control4 Media Player**.
-3. Provide the **IP Address** and **Port** (default `8750`) of your Control4 Matrix Amplifier.
-4. Provide an optional custom name for your amplifier (e.g., "Main Amplifier").
-5. On the second screen, name the physical zone connected to that config flow channel (e.g., "Living Room").
+1. Navigate to **Settings > Devices & Services** (if discovered automatically via DHCP on your LAN, simply click **Configure** on the discovered device card!).
+2. Otherwise, click **Add Integration** and search for **Control4 Media Player**.
+3. Pick a **Discovered Device on LAN** from the dropdown (populated automatically via UDP `:8750` broadcast & SDDP `:1902`), or enter its **IP Address** (across VLANs) with **Hardware Type** left on **Auto-Detect from IP (Recommended)**.
+4. Verify the pre-filled **Port** (`8750` for Control4, `8080` for Episode), **Model / Zone Count** (`1`, `4`, `6`, `8`, or `16` zones), **Input Names** (auto-populated from `get_inputname` on Episode), and **Episode Username/Password** (default username `episode`, Episode amps only).
+5. Name your zones (auto-populated from `get_outputname` on Episode; leave any unused zone blank to skip it).
 
 > [!NOTE]
 > Each physical zone/channel on the amplifier is configured as an individual config entry in Home Assistant. This is a design requirement that allows Home Assistant to display a dedicated **Configure** button per zone.
 
 ### Managing Zone Options (Options Flow)
-Click the **Configure** button on any of your zone cards to open the 4-section options menu (each sub-menu includes a **Return to options menu after saving** toggle):
+Click the **Configure** button on any of your zone cards to open the capability-gated options menu (each sub-menu includes a **Return to options menu after saving** toggle):
 
 | Menu Section | Key Settings |
 |---|---|
-| **Zone Settings** | **Zone Name**, **Power On Volume (0–100)**, **UDP Timeout**, and **Copy UDP timeout to all zones**. |
-| **Inputs & Linked Media Players** | **Input Names (`source_list`)**, per-input **Linked Media Player** (`link_input_1`–`link_input_8`), **Use linked player friendly names**, **Forward transport controls**, and **Copy to all zones**. |
-| **Hardware, EQ & Polling Features** | **Enable Treble/Bass/Balance EQ**, **Read live EQ (`poll_eq_state`)**, **5-Band Parametric EQ & Shelves**, **Output Mode**, **Power Save switch**, **Per-input Gain Trim sliders** (`legacy_ingain` / `igain`), **Mark unavailable on offline**, **Experimental UDP push events**, and **Copy to all zones**. |
-| **5-Band Parametric EQ & Shelves** | Live tuning of **Band 1–5** (Gain, Frequency, Q-Factor), **Bass/Treble Shelf Frequencies**, **Reset EQ to Defaults**, and **Apply to all zones**. |
+| **Zone Settings** | **Zone Name**, **Power On Volume (0–100)**, **Episode Username / Password** (`[REDACTED]` secret-safe editing, synced across sibling zones), **Command Timeout**, and **Copy timeout to all zones**. |
+| **Inputs & Linked Media Players** | **Input Names (`source_list`)**, optional **Refresh input names from Episode amplifier**, per-input **Linked Media Player** (`link_input_1`–`link_input_16`), **Use linked player friendly names**, **Forward transport controls**, and **Copy to all zones**. |
+| **Hardware, EQ & Polling Features** | Capability-gated toggles for **Treble/Bass/Balance EQ**, **Read live EQ (`poll_eq_state`)**, **5-Band Parametric EQ & Shelves** (C4 Amp), **Episode DSP Preset selector** (Episode Amp), **Output Mode**, **Power Save / Standby switch**, **Per-input Gain / Volume sliders**, **Mark unavailable on offline**, **Experimental UDP push events**, and **Copy to all zones**. |
+| **5-Band Parametric EQ & Shelves** | *(Control4 Matrix Amplifier only)* Live tuning of **Band 1–5** (Gain, Frequency, Q-Factor), **Bass/Treble Shelf Frequencies**, **Reset EQ to Defaults**, and **Apply to all zones**. |
 
 ---
 
@@ -149,7 +156,7 @@ After installing the integration and restarting Home Assistant, reload your brow
 ### Card Features
 
 - 🎯 **Source-Centric Design**: Tie a Home Assistant media player (e.g., Spotify) directly to a Control4 Amplifier Input—either in card mappings or automatically via the zone's `linked_input_entity_id` attribute.
-- 🎛️ **Zero-Clutter EQ & Audio Modal**: Click the `mdi:tune-vertical` icon in the card header (shown when EQ/audio entities are enabled) to adjust **Output Mode**, **Bass/Treble Shelf Frequencies**, **Bass/Treble/Balance**, **EQ Bands 1–5**, and **Reset EQ to Defaults** in an opaque overlay.
+- 🎛️ **Zero-Clutter EQ & Audio Modal**: Click the `mdi:tune-vertical` icon in the card header (shown when EQ/DSP/audio entities are enabled) to adjust **Episode DSP Preset** (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`), **Output Mode**, **Bass/Treble Shelf Frequencies**, **Bass/Treble/Balance**, **EQ Bands 1–5**, and **Reset EQ to Defaults** in an opaque overlay.
 - 🔊 **Dynamic Active Zones**: Automatically detects and displays volume controls for zones currently listening to the selected source, and shows an **Offline** badge with a disabled power button if a zone is `unavailable`.
 - 🪟 **Glassmorphism UI**: Sleek, modern design with background blur and frosted glass aesthetics that matches artwork colors!
 - 🎨 **Visual Editor**: Full support for the native Home Assistant UI editor—no YAML required!

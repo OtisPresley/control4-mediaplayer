@@ -1,3 +1,23 @@
+const CARD_VERSION = "2.5.0b1";
+
+function escapeHtmlText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
+function sanitizeArtworkUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (!/^(\/|https?:\/\/|data:image\/)/i.test(trimmed)) return '';
+  return trimmed.replace(/[\r\n"'()\\]/g, encodeURIComponent);
+}
+
 class Control4Card extends HTMLElement {
   setConfig(config) {
     // Make a shallow copy because HA freezes the config object,
@@ -132,8 +152,12 @@ class Control4Card extends HTMLElement {
   getZoneEqControls() {
     const channel = this.getChannel(this.selectedZoneId);
     if (!channel || !this._entityReg || !this._hass) return null;
+    const zoneEntry = this._entityReg.find(e => e.entity_id === this.selectedZoneId);
+    const zoneUid = zoneEntry?.unique_id || null;
     const find = (suffix) => {
-      const entry = this._entityReg.find(e => e.unique_id && e.unique_id.endsWith(`_ch${channel}_${suffix}`));
+      const entry = zoneUid
+        ? this._entityReg.find(e => e.unique_id === `${zoneUid}_${suffix}`)
+        : this._entityReg.find(e => e.unique_id && e.unique_id.endsWith(`_ch${channel}_${suffix}`));
       return entry && this._hass.states[entry.entity_id] ? entry.entity_id : null;
     };
     const sliders = [
@@ -142,7 +166,10 @@ class Control4Card extends HTMLElement {
       ['peq_band_4_gain', 'EQ Band 4'], ['peq_band_5_gain', 'EQ Band 5'],
     ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
     const selects = [
-      ['output_mode', 'Output Mode'], ['bass_shelf_freq', 'Bass Shelf Frequency'], ['treble_shelf_freq', 'Treble Shelf Frequency'],
+      ['dsp_preset', 'DSP Preset'],
+      ['output_mode', 'Output Mode'],
+      ['bass_shelf_freq', 'Bass Shelf Frequency'],
+      ['treble_shelf_freq', 'Treble Shelf Frequency'],
     ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
     const reset = find('reset_eq');
     if (!sliders.length && !selects.length && !reset) return null;
@@ -150,7 +177,7 @@ class Control4Card extends HTMLElement {
   }
 
   escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    return escapeHtmlText(value);
   }
 
   renderEqPanel() {
@@ -299,7 +326,7 @@ class Control4Card extends HTMLElement {
           }
         }
         if (!strippedDevice) {
-          cleaned = cleaned.replace(/^Matrix Amp\s+/i, '');
+          cleaned = cleaned.replace(/^(Matrix Amp|Audio Matrix Switch|Episode Amp)\s+/i, '');
         }
         return cleaned.replace(/^\d+\s+/, '');
       };
@@ -317,12 +344,17 @@ class Control4Card extends HTMLElement {
       }
       
       // Helper to get volume (including optimistic)
-      const getZoneVol = (id) => this._optimisticVolumes[id] !== undefined ? this._optimisticVolumes[id] : Math.round((this._hass.states[id]?.attributes?.volume_level || 0) * 100);
+      const getZoneVol = (id) => {
+        const raw = this._optimisticVolumes[id] !== undefined
+          ? Number(this._optimisticVolumes[id])
+          : Math.round((Number(this._hass.states[id]?.attributes?.volume_level) || 0) * 100);
+        return Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
+      };
       
       const vol = getZoneVol(this.selectedZoneId);
       
       // Helper to get mute state (including optimistic)
-      const getZoneMute = (id) => this._optimisticMutes[id] !== undefined ? this._optimisticMutes[id] : this._hass.states[id]?.attributes?.is_volume_muted || false;
+      const getZoneMute = (id) => this._optimisticMutes[id] !== undefined ? Boolean(this._optimisticMutes[id]) : Boolean(this._hass.states[id]?.attributes?.is_volume_muted);
       
       const isMuted = getZoneMute(this.selectedZoneId);
       const isUnavailable = selectedZoneState?.state === 'unavailable';
@@ -333,7 +365,7 @@ class Control4Card extends HTMLElement {
       this._renderedMappedPlayerId = mappedPlayerId;
       this._renderedUnavailable = isUnavailable;
       const mappedPlayerState = mappedPlayerId ? this._hass.states[mappedPlayerId] : null;
-      const artwork = mappedPlayerState?.attributes?.entity_picture;
+      const artwork = sanitizeArtworkUrl(mappedPlayerState?.attributes?.entity_picture);
       
       // Get favorites from local storage or config
       const favorites = this._config.favorites || [];
@@ -689,7 +721,7 @@ class Control4Card extends HTMLElement {
           <div class="card-content">
             <div class="header">
               <div style="display: flex; align-items: center; gap: 10px;">
-                <div style="font-size: 18px; font-weight: bold; letter-spacing: 1px;">${this._config.title || 'Control4 Command Center'}</div>
+                <div style="font-size: 18px; font-weight: bold; letter-spacing: 1px;">${this.escapeHtml(this._config.title || 'Control4 Command Center')}</div>
                 ${isUnavailable ? `<span style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(244, 67, 54, 0.2); color: #ef5350; border: 1px solid rgba(244, 67, 54, 0.4);">Offline</span>` : ''}
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
@@ -710,7 +742,7 @@ class Control4Card extends HTMLElement {
                       <div style="display: flex; align-items: center;">
                         <div class="media-artwork" style="margin-right: 16px;">
                           ${artwork ? `
-                            <img src="${artwork}" style="width: 70px; height: 70px; border-radius: 8px; object-fit: cover; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">
+                            <img src="${this.escapeHtml(artwork)}" style="width: 70px; height: 70px; border-radius: 8px; object-fit: cover; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">
                           ` : `
                             <div style="width: 70px; height: 70px; border-radius: 8px; background: var(--glass-bg); display: flex; align-items: center; justify-content: center;">
                               <ha-icon icon="mdi:music" style="color: var(--text-color-disabled); font-size: 30px;"></ha-icon>
@@ -718,9 +750,9 @@ class Control4Card extends HTMLElement {
                           `}
                         </div>
                         <div style="flex: 1; min-width: 0; padding-right: 70px;">
-                          <div class="media-title" style="font-weight: bold; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px;">${mappedPlayerState.attributes.media_title || 'Unknown Title'}</div>
-                          <div class="media-artist" style="font-size: 13px; color: var(--text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px;">${mappedPlayerState.attributes.media_artist || 'Unknown Artist'}</div>
-                          <div style="font-size: 11px; color: var(--text-color-disabled);">via ${mappedPlayerState.attributes.friendly_name || mappedPlayerId}</div>
+                          <div class="media-title" style="font-weight: bold; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px;">${this.escapeHtml(mappedPlayerState.attributes.media_title || 'Unknown Title')}</div>
+                          <div class="media-artist" style="font-size: 13px; color: var(--text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px;">${this.escapeHtml(mappedPlayerState.attributes.media_artist || 'Unknown Artist')}</div>
+                          <div style="font-size: 11px; color: var(--text-color-disabled);">via ${this.escapeHtml(mappedPlayerState.attributes.friendly_name || mappedPlayerId)}</div>
                         </div>
                         <div style="position: absolute; right: 12px; top: 12px; display: flex; gap: 8px;">
 
@@ -758,7 +790,7 @@ class Control4Card extends HTMLElement {
                     <!-- Main Zone Volume -->
                     <div class="vol-container">
                       <div class="vol-title">
-                        ${getShortName(this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || 'Main Zone', this.selectedZoneId)}
+                        ${this.escapeHtml(getShortName(this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || 'Main Zone', this.selectedZoneId))}
                       </div>
                       <div class="vol-control-row">
                         <button id="mute-btn" style="background:none; border:none; color: var(--text-color); cursor:pointer; padding:2px; display:flex; align-items:center;">
@@ -776,15 +808,16 @@ class Control4Card extends HTMLElement {
                       const zMuted = getZoneMute(id);
                       const name = zoneState?.attributes?.friendly_name || id;
                       const shortName = getShortName(name, id);
+                      const safeId = this.escapeHtml(id);
                       
                       return `
                         <div class="vol-container">
-                          <div class="vol-title">${shortName}</div>
+                          <div class="vol-title">${this.escapeHtml(shortName)}</div>
                           <div class="vol-control-row">
-                            <button class="linked-mute-btn" data-zone="${id}" style="background:none; border:none; color: var(--text-color); cursor:pointer; padding:2px; display:flex; align-items:center;">
+                            <button class="linked-mute-btn" data-zone="${safeId}" style="background:none; border:none; color: var(--text-color); cursor:pointer; padding:2px; display:flex; align-items:center;">
                               <ha-icon icon="${zMuted ? 'mdi:volume-off' : 'mdi:volume-high'}" style="font-size: 20px;"></ha-icon>
                             </button>
-                            <input class="linked-vol-slider" data-zone="${id}" type="range" min="0" max="100" value="${zVol}" style="flex: 1; margin: 0; accent-color: #03a9f4; min-width: 50px;">
+                            <input class="linked-vol-slider" data-zone="${safeId}" type="range" min="0" max="100" value="${zVol}" style="flex: 1; margin: 0; accent-color: #03a9f4; min-width: 50px;">
                             <span class="vol-percentage">${zVol}%</span>
                           </div>
                         </div>
@@ -801,13 +834,13 @@ class Control4Card extends HTMLElement {
                   <div>
                     <label class="glass-label">Zone</label>
                     <select id="zone-select" class="glass-select">
-                      ${zones.map(id => `<option value="${id}" ${id === this.selectedZoneId ? 'selected' : ''}>${getShortName(this._hass.states[id].attributes.friendly_name || id, id)}</option>`).join('')}
+                      ${zones.map(id => `<option value="${this.escapeHtml(id)}" ${id === this.selectedZoneId ? 'selected' : ''}>${this.escapeHtml(getShortName(this._hass.states[id].attributes.friendly_name || id, id))}</option>`).join('')}
                     </select>
                   </div>
                   <div>
                     <label class="glass-label">Input</label>
                     <select id="input-select" class="glass-select">
-                      ${inputs.map(input => `<option value="${input}" ${input === this.selectedInputName ? 'selected' : ''}>${input}</option>`).join('')}
+                      ${inputs.map(input => `<option value="${this.escapeHtml(input)}" ${input === this.selectedInputName ? 'selected' : ''}>${this.escapeHtml(input)}</option>`).join('')}
                     </select>
                   </div>
                 </div>
@@ -822,8 +855,8 @@ class Control4Card extends HTMLElement {
                       const name = zoneState?.attributes?.friendly_name || id;
                       const shortName = getShortName(name, id);
                       return `
-                        <div class="zone-chip ${isJoined ? 'joined' : ''}" data-zone="${id}">
-                          ${shortName}
+                        <div class="zone-chip ${isJoined ? 'joined' : ''}" data-zone="${this.escapeHtml(id)}">
+                          ${this.escapeHtml(shortName)}
                         </div>
                       `;
                     }).join('')}
@@ -844,7 +877,7 @@ class Control4Card extends HTMLElement {
                   <div id="manual-fav-form" class="manual-fav-form" style="display: none;">
                     <input id="manual-fav-name" placeholder="Favorite Name (e.g. NPR)">
                     <select id="manual-fav-input" title="Select Input/Player">
-                      ${inputs.map(input => `<option value="${input}" ${input === this.selectedInputName ? 'selected' : ''}>Target: ${input}</option>`).join('')}
+                      ${inputs.map(input => `<option value="${this.escapeHtml(input)}" ${input === this.selectedInputName ? 'selected' : ''}>Target: ${this.escapeHtml(input)}</option>`).join('')}
                     </select>
                     <input id="manual-fav-cmd" placeholder="Command (e.g. play NPR)">
                     <button id="save-manual-fav">Save Favorite</button>
@@ -852,9 +885,9 @@ class Control4Card extends HTMLElement {
                   
                   <div id="fav-chips-container" style="display: flex; flex-wrap: wrap; gap: 6px;">
                     ${favorites.map((fav, index) => `
-                      <div class="fav-chip" data-index="${index}">
-                        <span>${fav.name}</span>
-                        <ha-icon icon="mdi:close" style="font-size: 14px; margin-left: 6px; opacity: 0.4;" data-action="delete" data-index="${index}"></ha-icon>
+                      <div class="fav-chip" data-index="${Number(index)}">
+                        <span>${this.escapeHtml(fav.name)}</span>
+                        <ha-icon icon="mdi:close" style="font-size: 14px; margin-left: 6px; opacity: 0.4;" data-action="delete" data-index="${Number(index)}"></ha-icon>
                       </div>
                     `).join('')}
                     ${(favorites.length === 0) ? `
@@ -877,7 +910,7 @@ class Control4Card extends HTMLElement {
       this.innerHTML = `
         <ha-card style="padding: 16px; color: red;">
           <h3>Render Error</h3>
-          <pre>${e.message}</pre>
+          <pre>${this.escapeHtml(e.message)}</pre>
         </ha-card>
       `;
     }
@@ -1273,7 +1306,7 @@ class Control4Card extends HTMLElement {
       const playerState = this._hass.states[mappedPlayerId];
       const title = playerState.attributes.media_title || 'Unknown Title';
       const artist = playerState.attributes.media_artist || 'Unknown Artist';
-      const artwork = playerState.attributes.entity_picture;
+      const artwork = sanitizeArtworkUrl(playerState.attributes.entity_picture);
       
       const titleEl = mediaContainer.querySelector('.media-title');
       const artistEl = mediaContainer.querySelector('.media-artist');
@@ -1285,7 +1318,7 @@ class Control4Card extends HTMLElement {
       
       if (artEl) {
         if (artwork) {
-          artEl.innerHTML = `<img src="${artwork}" style="width: 70px; height: 70px; border-radius: 8px; object-fit: cover; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">`;
+          artEl.innerHTML = `<img src="${this.escapeHtml(artwork)}" style="width: 70px; height: 70px; border-radius: 8px; object-fit: cover; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">`;
           if (cardBg) {
             cardBg.style.backgroundImage = `url('${artwork}')`;
             cardBg.style.display = 'block';
@@ -1344,6 +1377,29 @@ class Control4Card extends HTMLElement {
         if (span) span.textContent = `${zVol}%`;
       }
     });
+
+    // Keep open EQ / DSP Preset modal controls synced with live HA state
+    if (this._eqOpen) {
+      this.querySelectorAll('#eq-panel .eq-ctl-select').forEach(sel => {
+        if (document.activeElement === sel) return;
+        const entId = sel.getAttribute('data-entity');
+        const st = entId ? this._hass.states[entId] : null;
+        if (st && st.state && sel.value !== st.state) {
+          sel.value = st.state;
+        }
+      });
+      this.querySelectorAll('#eq-panel .eq-ctl-number').forEach(numEl => {
+        if (document.activeElement === numEl) return;
+        const entId = numEl.getAttribute('data-entity');
+        const st = entId ? this._hass.states[entId] : null;
+        const val = st ? Number(st.state) : NaN;
+        if (Number.isFinite(val) && Number(numEl.value) !== val) {
+          numEl.value = val;
+          const span = numEl.nextElementSibling;
+          if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
+        }
+      });
+    }
     
   }
 }
@@ -1416,13 +1472,13 @@ class Control4CardEditor extends HTMLElement {
         
         <div style="margin-bottom: 16px;">
           <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Card Title</label>
-          <input id="editor-title" type="text" value="${this._config.title || 'Control4 Command Center'}" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
+          <input id="editor-title" type="text" value="${escapeHtmlText(this._config.title || 'Control4 Command Center')}" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
         </div>
 
         <div style="margin-bottom: 16px;">
           <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Default Zone</label>
           <select id="editor-zone-select" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
-            ${zones.map(id => `<option value="${id}" ${id === selectedZone ? 'selected' : ''}>${this._hass.states[id].attributes.friendly_name || id}</option>`).join('')}
+            ${zones.map(id => `<option value="${escapeHtmlText(id)}" ${id === selectedZone ? 'selected' : ''}>${escapeHtmlText(this._hass.states[id].attributes.friendly_name || id)}</option>`).join('')}
           </select>
         </div>
         
@@ -1430,7 +1486,7 @@ class Control4CardEditor extends HTMLElement {
           <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Unjoin Default Input</label>
           <select id="editor-unjoin-input" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
             <option value="None" ${this._config.unjoin_default_input === 'None' ? 'selected' : ''}>None</option>
-            ${inputs.map(input => `<option value="${input}" ${this._config.unjoin_default_input === input ? 'selected' : ''}>${input}</option>`).join('')}
+            ${inputs.map(input => `<option value="${escapeHtmlText(input)}" ${this._config.unjoin_default_input === input ? 'selected' : ''}>${escapeHtmlText(input)}</option>`).join('')}
           </select>
         </div>
 
@@ -1438,11 +1494,11 @@ class Control4CardEditor extends HTMLElement {
           <label style="display: block; margin-bottom: 8px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Input Mappings</label>
           ${inputs.map(input => `
             <div style="display: flex; align-items: center; margin-bottom: 8px;">
-              <div style="flex: 1; font-size: 14px;">${input}</div>
+              <div style="flex: 1; font-size: 14px;">${escapeHtmlText(input)}</div>
               <div style="flex: 2;">
-                <select class="player-select" data-input="${input}" style="width: 100%; padding: 6px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
+                <select class="player-select" data-input="${escapeHtmlText(input)}" style="width: 100%; padding: 6px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
                   <option value="">None</option>
-                  ${allPlayers.map(id => `<option value="${id}" ${mappings[input] === id ? 'selected' : ''}>${this._hass.states[id].attributes.friendly_name || id}</option>`).join('')}
+                  ${allPlayers.map(id => `<option value="${escapeHtmlText(id)}" ${mappings[input] === id ? 'selected' : ''}>${escapeHtmlText(this._hass.states[id].attributes.friendly_name || id)}</option>`).join('')}
                 </select>
               </div>
             </div>

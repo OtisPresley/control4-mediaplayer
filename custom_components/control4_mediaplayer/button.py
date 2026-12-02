@@ -13,12 +13,21 @@ from .media_player import build_device_info
 _LOGGER = logging.getLogger(__name__)
 
 
+def _supports(manager, flag: str, default: bool = True) -> bool:
+    val = getattr(manager, flag, default)
+    return val if isinstance(val, bool) else default
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     host = config_entry.data.get("host")
     channel = config_entry.data.get("channel")
     uid = get_unique_id(host, channel, "reset_eq")
+    entry_store = hass.data[DOMAIN][config_entry.entry_id]
+    manager = entry_store["manager"]
 
-    if not config_entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False):
+    if not config_entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False) or not _supports(
+        manager, "supports_parametric_eq", True
+    ):
         from homeassistant.helpers import entity_registry as er
 
         ent_reg = er.async_get(hass)
@@ -27,12 +36,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             ent_reg.async_remove(entity_id)
         return
 
-    entry_store = hass.data[DOMAIN][config_entry.entry_id]
-    manager = entry_store["manager"]
     detected = entry_store.get("device_info")
     amp_label = config_entry.data.get("name", "Matrix Amp")
     zone_custom_name = config_entry.data.get("zone_custom_name", f"Zone {channel}")
-    device_info = build_device_info(host, amp_label, detected)
+    device_info = build_device_info(host, amp_label, detected, manager)
 
     async_add_entities([C4ResetEQButton(manager, host, channel, device_info, amp_label, zone_custom_name)])
 

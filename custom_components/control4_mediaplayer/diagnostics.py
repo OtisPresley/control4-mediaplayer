@@ -10,18 +10,27 @@ from .const import DOMAIN
 try:
     from homeassistant.components.diagnostics import async_redact_data
 except ImportError:
+
     def async_redact_data(data: Any, to_redact: set[str]) -> Any:
         if isinstance(data, dict):
-            return {k: ("**REDACTED**" if k in to_redact else async_redact_data(v, to_redact)) for k, v in data.items()}
+            return {
+                k: ("**REDACTED**" if k in to_redact else async_redact_data(v, to_redact))
+                for k, v in data.items()
+            }
+        if isinstance(data, list):
+            return [async_redact_data(v, to_redact) for v in data]
+        if isinstance(data, tuple):
+            return tuple(async_redact_data(v, to_redact) for v in data)
         return data
 
-TO_REDACT = {"host", "mac", "raw_info"}
+
+TO_REDACT = {"host", "mac", "raw_info", "password"}
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    """Return redacted diagnostics for a Control4 Media Player config entry."""
+    """Return redacted diagnostics for a Control4 / Episode config entry."""
     entry_store = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
     manager = entry_store.get("manager")
     mp = entry_store.get("media_player")

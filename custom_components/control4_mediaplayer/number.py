@@ -1,9 +1,12 @@
+import inspect
 import logging
 from datetime import timedelta
 
 from homeassistant.components.number import RestoreNumber
 
 from .const import (
+    AMP_TYPE_EPISODE_AMP,
+    CONF_AMP_TYPE,
     CONF_ENABLE_INPUT_GAINS,
     CONF_ENABLE_PARAMETRIC_EQ,
     CONF_INPUT_GAIN_PROTOCOL,
@@ -21,6 +24,13 @@ from .media_player import build_device_info
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(seconds=30)
+
+INPUT_GAIN_PROTOCOL_EPISODE = "episode"
+
+
+def _supports(manager, flag: str, default: bool = True) -> bool:
+    val = getattr(manager, flag, default)
+    return val if isinstance(val, bool) else default
 
 
 def _cleanup_registry_uids(hass, uids: list[str]) -> None:
@@ -42,9 +52,8 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     detected = entry_store.get("device_info")
     amp_label = config_entry.data.get("name", "Matrix Amp")
 
-    # Get the custom name assigned to this zone
     zone_custom_name = config_entry.data.get("zone_custom_name", f"Zone {channel}")
-    device_info = build_device_info(host, amp_label, detected)
+    device_info = build_device_info(host, amp_label, detected, manager)
 
     poll_eq = bool(config_entry.data.get(CONF_POLL_EQ_STATE, False))
 
@@ -52,42 +61,62 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     entry_store["max_volume_entity"] = entity
 
     entities: list = [entity]
-    if config_entry.data.get("enable_eq", False):
-        entities.extend([
-            C4EQNumber(
-                hass, config_entry, manager, host, channel, device_info, zone_custom_name,
-                name_suffix="Treble",
-                unique_id_suffix="treble",
-                default_val=0.0,
-                config_key="treble",
-                min_value=-12,
-                max_value=12,
-                cmd_prefix="c4.amp.trebgain",
-                poll_eq=poll_eq,
-            ),
-            C4EQNumber(
-                hass, config_entry, manager, host, channel, device_info, zone_custom_name,
-                name_suffix="Bass",
-                unique_id_suffix="bass",
-                default_val=0.0,
-                config_key="bass",
-                min_value=-12,
-                max_value=12,
-                cmd_prefix="c4.amp.bassgain",
-                poll_eq=poll_eq,
-            ),
-            C4EQNumber(
-                hass, config_entry, manager, host, channel, device_info, zone_custom_name,
-                name_suffix="Balance",
-                unique_id_suffix="balance",
-                default_val=0.0,
-                config_key="balance",
-                min_value=-10,
-                max_value=10,
-                cmd_prefix="c4.amp.bal",
-                poll_eq=poll_eq,
-            ),
-        ])
+    if config_entry.data.get("enable_eq", False) and _supports(manager, "supports_tone_eq", True):
+        entities.extend(
+            [
+                C4EQNumber(
+                    hass,
+                    config_entry,
+                    manager,
+                    host,
+                    channel,
+                    device_info,
+                    zone_custom_name,
+                    name_suffix="Treble",
+                    unique_id_suffix="treble",
+                    default_val=0.0,
+                    config_key="treble",
+                    min_value=-12,
+                    max_value=12,
+                    cmd_prefix="c4.amp.trebgain",
+                    poll_eq=poll_eq,
+                ),
+                C4EQNumber(
+                    hass,
+                    config_entry,
+                    manager,
+                    host,
+                    channel,
+                    device_info,
+                    zone_custom_name,
+                    name_suffix="Bass",
+                    unique_id_suffix="bass",
+                    default_val=0.0,
+                    config_key="bass",
+                    min_value=-12,
+                    max_value=12,
+                    cmd_prefix="c4.amp.bassgain",
+                    poll_eq=poll_eq,
+                ),
+                C4EQNumber(
+                    hass,
+                    config_entry,
+                    manager,
+                    host,
+                    channel,
+                    device_info,
+                    zone_custom_name,
+                    name_suffix="Balance",
+                    unique_id_suffix="balance",
+                    default_val=0.0,
+                    config_key="balance",
+                    min_value=-10,
+                    max_value=10,
+                    cmd_prefix="c4.amp.bal",
+                    poll_eq=poll_eq,
+                ),
+            ]
+        )
     else:
         _cleanup_registry_uids(
             hass,
@@ -98,8 +127,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             ],
         )
 
-    # Optional per-zone 5-band Parametric EQ gain sliders
-    if config_entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False):
+    # Optional per-zone 5-band Parametric EQ gain sliders (Control4 Matrix Amplifier only)
+    if config_entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False) and _supports(
+        manager, "supports_parametric_eq", True
+    ):
         for band_idx in range(1, 6):
             entities.append(
                 C4PEQBandGainNumber(
@@ -112,13 +143,23 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             [get_unique_id(host, channel, f"peq_band_{i}_gain") for i in range(1, 6)],
         )
 
-    # Optional per-input Gain Trim sliders (chassis-wide, registered on Channel 1)
+    # Optional per-input Gain / Volume sliders (chassis-wide, registered on Channel 1)
     if channel == 1:
         raw_sources = config_entry.data.get("source_list", "")
         sources = [s.strip() for s in raw_sources.split("\n") if s.strip()]
         input_count = max(len(sources), 1)
-        if config_entry.data.get(CONF_ENABLE_INPUT_GAINS, False):
-            protocol = config_entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY)
+        if config_entry.data.get(CONF_ENABLE_INPUT_GAINS, False) and _supports(
+            manager, "supports_input_gains", True
+        ):
+            is_episode = (
+                config_entry.data.get(CONF_AMP_TYPE) == AMP_TYPE_EPISODE_AMP
+                or getattr(manager, "amp_type", None) == AMP_TYPE_EPISODE_AMP
+            )
+            protocol = (
+                INPUT_GAIN_PROTOCOL_EPISODE
+                if is_episode
+                else config_entry.data.get(CONF_INPUT_GAIN_PROTOCOL, INPUT_GAIN_PROTOCOL_LEGACY)
+            )
             for idx in range(1, input_count + 1):
                 src_label = sources[idx - 1] if idx <= len(sources) else f"Input {idx}"
                 entities.append(
@@ -148,7 +189,7 @@ def int_to_signed_hex(val: int) -> str:
 
 
 class C4NumberEntity(RestoreNumber):
-    """Base class for Control4 Number entities to prevent code repetition and unify persistence using RestoreNumber."""
+    """Base class for Control4/Episode Number entities using RestoreNumber persistence."""
 
     _attr_has_entity_name = False
     _attr_should_poll = False
@@ -189,8 +230,6 @@ class C4NumberEntity(RestoreNumber):
         self._attr_native_min_value = min_value
         self._attr_native_max_value = max_value
         self._attr_native_step = step
-
-        # Set initial default value
         self._attr_native_value = default_val
 
     async def async_added_to_hass(self):
@@ -200,7 +239,6 @@ class C4NumberEntity(RestoreNumber):
         if self._has_live_state:
             return
 
-        # Restore the state using Home Assistant's built-in RestoreNumber helper
         last_number_data = await self.async_get_last_number_data()
         if last_number_data and last_number_data.native_value is not None:
             self._attr_native_value = float(last_number_data.native_value)
@@ -212,13 +250,16 @@ class C4NumberEntity(RestoreNumber):
 
     async def async_set_native_value(self, value: float):
         self._attr_native_value = value
-
-        # Dispatch command
         await self._async_send_value_command(value)
         self.async_write_ha_state()
 
     async def _async_send_value_command(self, value: float):
-        """Send specific amplifier command for the value."""
+        """Send specific hardware command for the value."""
+        if self._config_key in ("bass", "treble", "balance") and inspect.iscoroutinefunction(
+            getattr(self._manager, "async_set_tone", None)
+        ):
+            await self._manager.async_set_tone(self._channel, self._config_key, value)
+            return
         if self._cmd_prefix:
             zone_hex = f"{int(self._channel):02x}"
             val_hex = int_to_signed_hex(value)
@@ -226,11 +267,17 @@ class C4NumberEntity(RestoreNumber):
 
 
 class C4MaxVolumeNumber(C4NumberEntity):
-    """Entity representing the maximum volume limit of a zone."""
+    """Entity representing the software maximum volume limit of a zone."""
 
     def __init__(self, hass, config_entry, manager, host, channel, device_info, zone_custom_name):
         super().__init__(
-            hass, config_entry, manager, host, channel, device_info, zone_custom_name,
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
             name_suffix="Max Volume",
             unique_id_suffix="max_volume",
             default_val=100.0,
@@ -241,9 +288,7 @@ class C4MaxVolumeNumber(C4NumberEntity):
 
     async def _async_send_value_command(self, value: float):
         # Software-only volume capping: cap the active play volume in HA and
-        # send a chvol command if it exceeds the new maximum. No hardware
-        # chvolmax command is ever sent to avoid amplifier register corruption
-        # that causes audible volume blasts.
+        # send a volume command if it exceeds the new maximum.
         media_player = self.hass.data[DOMAIN][self._config_entry.entry_id].get("media_player")
         if media_player:
             current_volume = media_player.volume_level  # float 0.0 to 1.0
@@ -277,7 +322,13 @@ class C4EQNumber(C4NumberEntity):
         poll_eq: bool = False,
     ):
         super().__init__(
-            hass, config_entry, manager, host, channel, device_info, zone_custom_name,
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
             name_suffix=name_suffix,
             unique_id_suffix=unique_id_suffix,
             default_val=default_val,
@@ -308,7 +359,13 @@ class C4PEQBandGainNumber(C4NumberEntity):
     def __init__(self, hass, config_entry, manager, host, channel, device_info, zone_custom_name, band_num: int):
         self._band_num = band_num
         super().__init__(
-            hass, config_entry, manager, host, channel, device_info, zone_custom_name,
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
             name_suffix=f"EQ Band {band_num} Gain",
             unique_id_suffix=f"peq_band_{band_num}_gain",
             default_val=0.0,
@@ -335,7 +392,7 @@ class C4PEQBandGainNumber(C4NumberEntity):
 
 
 class C4InputGainNumber(RestoreNumber):
-    """Chassis-wide per-input gain trim slider."""
+    """Chassis-wide per-input gain trim / volume slider."""
 
     _attr_has_entity_name = False
 
@@ -363,20 +420,28 @@ class C4InputGainNumber(RestoreNumber):
         self._attr_unique_id = get_chassis_unique_id(host, f"input_gain_{input_num}")
         self._attr_device_info = device_info
         self._attr_native_step = 1
-        self._attr_native_unit_of_measurement = "dB"
-        self._attr_native_value = 0.0
 
-        if protocol == INPUT_GAIN_PROTOCOL_IGAIN:
+        if protocol == INPUT_GAIN_PROTOCOL_EPISODE:
+            self._attr_native_min_value = 0
+            self._attr_native_max_value = 100
+            self._attr_native_unit_of_measurement = "%"
+            self._attr_native_value = 50.0
+            self._attr_should_poll = True
+        elif protocol == INPUT_GAIN_PROTOCOL_IGAIN:
             self._attr_native_min_value = -12
             self._attr_native_max_value = 0
+            self._attr_native_unit_of_measurement = "dB"
+            self._attr_native_value = 0.0
             self._attr_should_poll = True
         else:
             self._attr_native_min_value = -6
             self._attr_native_max_value = 6
+            self._attr_native_unit_of_measurement = "dB"
+            self._attr_native_value = 0.0
             self._attr_should_poll = False
 
     async def async_update(self):
-        if self._protocol != INPUT_GAIN_PROTOCOL_IGAIN:
+        if not self._attr_should_poll:
             return
         val = await self._manager.async_get_input_gain(self._input_num, respect_backoff=True)
         if val is not None:

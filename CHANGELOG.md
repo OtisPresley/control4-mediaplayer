@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0b1] - 2026-12-01
+
+### ✨ Added
+- 🎵 **Episode Response DSP Amplifier Support (`EA-RSP-2D / 8D / 12D / 16D`, `amp_type = "episode_amp"`)**:
+  - Added `EpisodeAmpManager` with a shared per-chassis persistent locked TCP JSON client (default port `8080`), NULL-terminated (`\x00`) UTF-8 framing, and incremental balanced-brace JSON extraction so coalesced TCP replies and unsolicited push frames parse cleanly without losing request/response alignment.
+  - Implemented per-connection `login` handshake (`username = "episode"` + `password`), automatic reconnect and re-authentication on socket EOF or `status: 402` (`"Log in first"`), and standby `status: 700` handling.
+  - Added verified 3-step Zone Turn-On (`set_powerstatus: "1"` → `set_outputsource1` → `set_muteoutput: "0"` + `set_outputvol`), 2-step single-zone Turn-Off (`set_muteoutput: "1"` → `set_outputsource1: "-1"` without powering down active sibling zones), 5 s cached batch polling (`get_powerstatus`, `get_outputsource1`, `get_outputvol`, `get_muteoutput`), dynamic `Episode` `DeviceInfo` via `get_ampname`, Power Save / Standby `switch` mapping, Output Mode (`set_bridgemode` + `get_stereomono`/`set_stereomono`), `0–100%` Input Volume sliders (`get_inputvol`/`set_inputvol`), and automatic zone/input name prefill (`get_outputname`/`get_inputname`). Thanks @KirbyH for protocol verification!
+- 🎛️ **Per-Zone Episode DSP Preset Selector (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`)**: Added `EpisodeDSPPresetSelect` (`get_dsppreset` / `set_dsppreset`) and surfaced **DSP Preset** directly inside the Lovelace Companion Card's **EQ & Audio Settings** modal.
+- 🔀 **Control4 Audio Matrix Switch Support (`C4-16ZAMSV3-B` / `C4-8ZAMS`, `amp_type = "control4_matrix"`)**: Added `Control4MatrixSwitchManager` speaking `0s17<seq>` SET frames, `0g<seq>` GET frames, and the `c4.asw.*` command namespace (`out`, `chvol`, `mute`, `ain`, `avol`, `amut`, `bassgain`, `trebgain`, `bal`, `c4.sy.info`, `c4.sy.fwv`, plus `0t` `c4.asw.*` push frames) while automatically gating amplifier-only `psave`, `chmode`, and 5-band PEQ. Thanks @bfranzen!
+- 🔍 **Zero-IP LAN Broadcast, SDDP & Background DHCP Auto-Discovery**:
+  - Added zero-IP LAN discovery (`UDP :8750` `c4.sy.info` subnet broadcast + `SDDP :1902` multicast) in Step 1 of the setup wizard so unconfigured Control4 & Episode amplifiers/matrices appear in a pre-selected dropdown without typing an IP address.
+  - Added Home Assistant background DHCP discovery (`manifest.json` `000FFF*` OUI and `ea-rsp-*` hostname) with live `async_detect_hardware` verification that silently ignores non-amp Control4 gear (Directors, touchscreens, switches).
+  - Added concurrent IP Auto-Detect (`:8750` UDP + `:8080` TCP) to identify `amp_type`, port, exact model, zone count (`1/4/6/8/16`), and Episode zone/input names automatically, with manual hardware-type override.
+
+### ⚡ Improved
+- 🧭 **Capability-Gated Config & Options Flows (`config_flow.py`)**: Expanded `amp_size` to `1 / 4 / 6 / 8 / 16` zones, expanded linked-input slots up to 16 inputs (`link_input_1`–`link_input_16`), hid unsupported Options sub-menus/toggles per hardware family, and preserved Episode passwords safely across `[REDACTED]` Options Flow round-trips (syncing updated credentials across sibling zones).
+- 🎉 **Multi-Hardware `party_mode` & Zone Cap Enforcement (`__init__.py`)**: Routed `party_mode` through `manager.async_turn_zone_on(...)` across all three hardware families while respecting per-zone software `max_volume` ceilings.
+
+### 🐛 Fixed
+- 🔒 **Diagnostics Secret Redaction & Multi-Chassis Card Isolation (`diagnostics.py`, `control4-mediaplayer-card.js`)**: Redacted `password` in diagnostics payloads, scoped the Lovelace card's EQ/Audio modal entity lookup strictly to the selected zone's exact `unique_id` prefix so multi-chassis setups never cross-match `_ch1_`, and HTML/URL-escaped all dynamic card & editor template values.
+
+---
+
 ## [2.4.2] - 2026-12-01
 
 ### ⚡ Improved

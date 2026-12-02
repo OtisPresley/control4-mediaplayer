@@ -1,10 +1,33 @@
 DOMAIN = "control4_mediaplayer"
+INTEGRATION_VERSION = "2.5.0b1"
 
 CONF_ON_VOLUME = "on_volume"
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_CHANNEL = "channel"
 CONF_SOURCE_LIST = "source_list"
+CONF_AMP_TYPE = "amp_type"
+CONF_USERNAME = "username"
+CONF_PASSWORD = "password"
+
+AMP_TYPE_AUTO = "auto"
+AMP_TYPE_CONTROL4_AMP = "control4_amp"
+AMP_TYPE_CONTROL4_MATRIX = "control4_matrix"
+AMP_TYPE_EPISODE_AMP = "episode_amp"
+DEFAULT_AMP_TYPE = AMP_TYPE_CONTROL4_AMP
+
+AMP_TYPE_OPTIONS: dict[str, str] = {
+    AMP_TYPE_CONTROL4_AMP: "Control4 Matrix Amplifier",
+    AMP_TYPE_CONTROL4_MATRIX: "Control4 Audio Matrix Switch",
+    AMP_TYPE_EPISODE_AMP: "Episode Response DSP Amplifier",
+}
+
+AMP_TYPE_SETUP_OPTIONS: dict[str, str] = {
+    AMP_TYPE_AUTO: "Auto-Detect from IP (Recommended)",
+    **AMP_TYPE_OPTIONS,
+}
+
+AMP_SIZE_OPTIONS: tuple[str, ...] = ("1", "4", "6", "8", "16")
 
 # Optional feature flags (all default to non-breaking v2.3.9 behavior)
 CONF_MARK_UNAVAILABLE = "mark_unavailable_on_offline"
@@ -14,6 +37,7 @@ CONF_ENABLE_POWER_SAVE_SWITCH = "enable_power_save_switch"
 CONF_ENABLE_INPUT_GAINS = "enable_input_gains"
 CONF_INPUT_GAIN_PROTOCOL = "input_gain_protocol"
 CONF_ENABLE_PARAMETRIC_EQ = "enable_parametric_eq"
+CONF_ENABLE_DSP_PRESET = "enable_dsp_preset"
 CONF_ENABLE_PUSH_EVENTS = "enable_push_events"
 CONF_AUTO_NAME_LINKED_INPUTS = "auto_name_linked_inputs"
 CONF_FORWARD_LINKED_TRANSPORT = "forward_linked_transport"
@@ -23,6 +47,9 @@ INPUT_GAIN_PROTOCOL_LEGACY = "legacy_ingain"
 INPUT_GAIN_PROTOCOL_IGAIN = "igain"
 
 DEFAULT_PORT = 8750
+DEFAULT_EPISODE_PORT = 8080
+DEFAULT_EPISODE_USERNAME = "episode"
+REDACTED_PASSWORD = "[REDACTED]"
 DEFAULT_VOLUME = 5                 # percent
 DEFAULT_SOURCE_LIST = ["1", "2", "3", "4"]
 DEFAULT_UDP_TIMEOUT = 2.0
@@ -30,11 +57,23 @@ OFFLINE_FAILURE_THRESHOLD = 3
 
 PREFIX = "v27"
 
-# Output topology options for c4.amp.chmode
+# Output topology options for c4.amp.chmode and Episode bridge/stereo-mono modes
 OUTPUT_MODE_OPTIONS = {
     "stereo": "Stereo",
     "mono_summed": "Mono Summed",
     "bridged_mono": "Bridged Mono",
+}
+
+# Verified Episode Response DSP presets (0..4)
+EPISODE_DSP_PRESETS: dict[int, str] = {
+    0: "Flat",
+    1: "Classic",
+    2: "Pop",
+    3: "Rock",
+    4: "Jazz",
+}
+EPISODE_DSP_PRESET_BY_LABEL: dict[str, int] = {
+    label: idx for idx, label in EPISODE_DSP_PRESETS.items()
 }
 
 # Verified 1/3-octave frequency series (indices 0x00 .. 0x1e) from Control4 amp protocol

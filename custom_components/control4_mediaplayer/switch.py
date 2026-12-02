@@ -17,6 +17,11 @@ _LOGGER = logging.getLogger(__name__)
 SCAN_INTERVAL = timedelta(seconds=60)
 
 
+def _supports(manager, flag: str, default: bool = True) -> bool:
+    val = getattr(manager, flag, default)
+    return val if isinstance(val, bool) else default
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     channel = config_entry.data.get("channel")
     if channel != 1:
@@ -24,8 +29,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     host = config_entry.data.get("host")
     uid = get_chassis_unique_id(host, "power_save")
+    entry_store = hass.data[DOMAIN][config_entry.entry_id]
+    manager = entry_store["manager"]
 
-    if not config_entry.data.get(CONF_ENABLE_POWER_SAVE_SWITCH, False):
+    if not config_entry.data.get(CONF_ENABLE_POWER_SAVE_SWITCH, False) or not _supports(
+        manager, "supports_power_save", True
+    ):
         from homeassistant.helpers import entity_registry as er
 
         ent_reg = er.async_get(hass)
@@ -34,17 +43,15 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             ent_reg.async_remove(entity_id)
         return
 
-    entry_store = hass.data[DOMAIN][config_entry.entry_id]
-    manager = entry_store["manager"]
     detected = entry_store.get("device_info")
     amp_label = config_entry.data.get("name", "Matrix Amp")
-    device_info = build_device_info(host, amp_label, detected)
+    device_info = build_device_info(host, amp_label, detected, manager)
 
     async_add_entities([C4PowerSaveSwitch(manager, host, device_info, amp_label)])
 
 
 class C4PowerSaveSwitch(SwitchEntity, RestoreEntity):
-    """Chassis-wide Power Save switch (`c4.amp.psave`)."""
+    """Chassis-wide Power Save / Standby switch (`c4.amp.psave` or Episode `powerstatus`)."""
 
     _attr_has_entity_name = False
     _attr_should_poll = True

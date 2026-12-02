@@ -68,16 +68,16 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         await resources.async_load()
 
     # Find the version dynamically from the integration manifest
+    from .const import DOMAIN, INTEGRATION_VERSION
+
     try:
         from homeassistant.loader import async_get_integration
-
-        from .const import DOMAIN
 
         integration = await async_get_integration(hass, DOMAIN)
         version = integration.version
     except Exception as err:
         _LOGGER.warning("Could not retrieve integration version: %s", err)
-        version = "2.3.4"
+        version = INTEGRATION_VERSION
 
     url = f"{URL_BASE}/{CARD_FILENAME}?v={version}"
 
