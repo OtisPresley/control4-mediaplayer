@@ -699,6 +699,7 @@ class TestAutoDiscoveryFlowsAndDiagnostics(unittest.IsolatedAsyncioTestCase):
 
         dsp_sel = selects[1]
         dsp_sel.hass = hass
+        dsp_sel.entity_id = "select.kitchen_dsp_preset"
         await dsp_sel.async_update()
         self.assertEqual(dsp_sel.current_option, "Rock")
         await dsp_sel.async_select_option("Classic")
