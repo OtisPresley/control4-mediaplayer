@@ -1,0 +1,47 @@
+name: Amplifier Compatibility Issue
+description: Report an unsupported Control4 Matrix Amp or hardware-specific command issue.
+labels: ["compatibility"]
+body:
+  - type: input
+    id: amp_model
+    attributes:
+      label: Amplifier Brand & Model
+      placeholder: e.g. Control4 C4-8AMP1-B, C4-16AMP3-B, etc.
+    validations:
+      required: true
+
+  - type: input
+    id: zones_sources
+    attributes:
+      label: Number of Zones & Input Sources
+      placeholder: e.g. 8 zones, 8 inputs
+    validations:
+      required: true
+
+  - type: dropdown
+    id: c4_controller
+    attributes:
+      label: Is a Control4 Controller/Director active on the network?
+      options:
+        - No (Standalone / Direct control only)
+        - Yes (Controller is online alongside Home Assistant)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What is working vs. not working?
+      description: List which functions (power, volume, mute, source selection, state updates) work and which fail.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Home Assistant Debug Logs
+      description: Paste any UDP/connection errors or debug log output here.
+      render: text
+    validations:
+      required: false
