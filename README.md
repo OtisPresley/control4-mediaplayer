@@ -230,13 +230,6 @@ Sends custom hex strings directly over UDP to target zones or the system. This i
 
 ---
 
-## Support & Community
-
-* 💬 **[GitHub Discussions](https://github.com/OtisPresley/control4-mediaplayer/discussions)**: Ask questions, share ideas, and join community discussions.
-* 🐞 **[GitHub Issues](https://github.com/OtisPresley/control4-mediaplayer/issues)**: Report bugs or request features.
-
----
-
 ## Acknowledgements
 This integration is a fork of the original [control4-mediaplayer](https://github.com/Hansen8601/control4-mediaplayer) by [@Hansen8601](https://github.com/Hansen8601) and is built upon the foundational work of [@kmakar89](https://github.com/kmakar89).  
 Special thanks to their their initial work creating the network communications base that made this project possible.
@@ -245,6 +238,14 @@ Special thanks to their their initial work creating the network communications b
 
 ## License
 This project is licensed under the terms of the [MIT license](LICENSE).
+
+---
+
+## 💬 Community & Project Links
+
+- 💬 **[GitHub Discussions](https://github.com/OtisPresley/control4-mediaplayer/discussions)**: Ask questions, share ideas, and join community discussions.
+- 🐞 **[GitHub Issues](https://github.com/OtisPresley/control4-mediaplayer/issues)**: Report bugs or request features.
+- 📦 **[Changelog](https://github.com/OtisPresley/control4-mediaplayer/blob/main/CHANGELOG.md)**: Full release notes and version history.
 
 ---
 
