@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a bug, error, or unexpected behavior in Control4 Media Player.
+labels: ["bug"]
+body:
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant Version
+      placeholder: e.g. 2026.12.0
+    validations:
+      required: true
+
+  - type: input
+    id: integration_version
+    attributes:
+      label: Control4 Media Player Version
+      placeholder: e.g. v2.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: amp_model
+    attributes:
+      label: Amplifier Model
+      placeholder: e.g. Control4 C4-16AMP3-B (8-Zone Matrix Amp)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: c4_controller
+    attributes:
+      label: Is a Control4 Controller/Director active on the network?
+      options:
+        - No (Standalone / Direct control only)
+        - Yes (Controller is online alongside Home Assistant)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug (e.g., volume/source state sync, power-on volume, bulk zone setup) and steps to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Home Assistant Logs
+      description: Enable debug logging if possible and paste the relevant output here.
+      render: text
+    validations:
+      required: false
