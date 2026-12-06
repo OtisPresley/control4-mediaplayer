@@ -267,7 +267,7 @@ class C4NumberEntity(RestoreNumber):
 
 
 class C4MaxVolumeNumber(C4NumberEntity):
-    """Entity representing the software maximum volume limit of a zone."""
+    """Entity representing a zone's max volume limit (hardware-backed when supported, software-capped otherwise)."""
 
     def __init__(self, hass, config_entry, manager, host, channel, device_info, zone_custom_name):
         super().__init__(
@@ -285,10 +285,29 @@ class C4MaxVolumeNumber(C4NumberEntity):
             min_value=0,
             max_value=100,
         )
+        self._supports_hw_max_volume = (
+            getattr(manager, "supports_hardware_max_volume", False) is True
+            and inspect.iscoroutinefunction(getattr(manager, "async_set_max_volume", None))
+        )
+        self._attr_should_poll = self._supports_hw_max_volume and inspect.iscoroutinefunction(
+            getattr(manager, "async_get_max_volume", None)
+        )
+
+    async def async_update(self):
+        """Poll live hardware max volume when supported (e.g. Episode amps)."""
+        if not self._attr_should_poll:
+            return
+        val = await self._manager.async_get_max_volume(self._channel, respect_backoff=True)
+        if val is not None:
+            self._has_live_state = True
+            self._attr_native_value = float(val)
 
     async def _async_send_value_command(self, value: float):
-        # Software-only volume capping: cap the active play volume in HA and
-        # send a volume command if it exceeds the new maximum.
+        # Write hardware max volume when supported (Episode `set_maxvol`).
+        if self._supports_hw_max_volume:
+            await self._manager.async_set_max_volume(self._channel, value)
+
+        # Also enforce the cap on the active play volume in HA if it exceeds the new maximum.
         media_player = self.hass.data[DOMAIN][self._config_entry.entry_id].get("media_player")
         if media_player:
             current_volume = media_player.volume_level  # float 0.0 to 1.0

@@ -1,4 +1,4 @@
-const CARD_VERSION = "2.5.0b1";
+const CARD_VERSION = "2.5.0b2";
 
 function escapeHtmlText(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -172,8 +172,23 @@ class Control4Card extends HTMLElement {
       ['treble_shelf_freq', 'Treble Shelf Frequency'],
     ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
     const reset = find('reset_eq');
-    if (!sliders.length && !selects.length && !reset) return null;
-    return { sliders, selects, reset };
+    const chassisUid = zoneUid ? zoneUid.replace(/_ch\d+$/, '') : null;
+    const findChassis = (suffix) => {
+      if (!chassisUid) return null;
+      const entry = this._entityReg.find(e => e.unique_id === `${chassisUid}_${suffix}`);
+      return entry && this._hass.states[entry.entity_id] ? entry.entity_id : null;
+    };
+    const powerSave = findChassis('power_save');
+    const inputGains = [];
+    for (let idx = 1; idx <= 16; idx += 1) {
+      const id = findChassis(`input_gain_${idx}`);
+      if (id) {
+        const st = this._hass.states[id];
+        inputGains.push({ id, label: st?.attributes?.friendly_name || `Input ${idx} Gain` });
+      }
+    }
+    if (!sliders.length && !selects.length && !reset && !powerSave && !inputGains.length) return null;
+    return { sliders, selects, reset, powerSave, inputGains };
   }
 
   escapeHtml(value) {
@@ -212,6 +227,32 @@ class Control4Card extends HTMLElement {
           <select class="glass-select eq-ctl-select" data-entity="${this.escapeHtml(c.id)}">${options}</select>
         </div>`;
     }).join('');
+    const powerSaveHtml = controls.powerSave ? (() => {
+      const st = this._hass.states[controls.powerSave];
+      const isOn = st?.state === 'on';
+      return `
+        <div class="eq-row" style="margin-bottom: 10px; justify-content: space-between;">
+          <span class="eq-label" style="width: auto;">Power Save / Standby</span>
+          <input type="checkbox" class="eq-ctl-switch" data-entity="${this.escapeHtml(controls.powerSave)}" ${isOn ? 'checked' : ''} style="width: 18px; height: 18px; accent-color: var(--primary-color, #03a9f4); cursor: pointer;">
+        </div>`;
+    })() : '';
+    const inputGainHtml = controls.inputGains?.length ? `
+      <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-color);">
+        <label class="glass-label">Input Gain</label>
+        ${controls.inputGains.map(c => {
+          const st = this._hass.states[c.id];
+          const val = Number(st.state);
+          const num = Number.isFinite(val) ? val : 0;
+          const min = Number(st.attributes.min); const max = Number(st.attributes.max); const step = Number(st.attributes.step);
+          return `
+            <div class="eq-row">
+              <span class="eq-label">${this.escapeHtml(c.label)}</span>
+              <input class="vol-slider eq-ctl-number" type="range" data-entity="${this.escapeHtml(c.id)}"
+                min="${Number.isFinite(min) ? min : -12}" max="${Number.isFinite(max) ? max : 12}" step="${Number.isFinite(step) && step > 0 ? step : 1}" value="${num}">
+              <span class="eq-value">${num > 0 ? '+' : ''}${num}</span>
+            </div>`;
+        }).join('')}
+      </div>` : '';
     const panel = document.createElement('div');
     panel.id = 'eq-panel';
     panel.className = 'eq-panel';
@@ -220,8 +261,10 @@ class Control4Card extends HTMLElement {
         <div style="font-weight: bold; font-size: 15px;">EQ &amp; Audio Settings<span style="display:block; font-size: 11px; font-weight: normal; color: var(--text-color-secondary);">${this.escapeHtml(zoneName)}</span></div>
         <button id="eq-close" class="power-btn" title="Close"><ha-icon icon="mdi:close"></ha-icon></button>
       </div>
+      ${powerSaveHtml}
       ${selectHtml}
       ${sliderHtml}
+      ${inputGainHtml}
       ${controls.reset ? `<button class="eq-reset" data-entity="${this.escapeHtml(controls.reset)}">Reset EQ to Defaults</button>` : ''}
     `;
     card.appendChild(panel);
@@ -235,6 +278,10 @@ class Control4Card extends HTMLElement {
     const explicit = this._config?.mappings?.[inputName];
     if (explicit) return explicit;
     const zoneState = this._hass?.states?.[this.selectedZoneId];
+    const linkedMap = zoneState?.attributes?.linked_inputs;
+    if (linkedMap && typeof linkedMap === 'object' && inputName && linkedMap[inputName]) {
+      return linkedMap[inputName];
+    }
     const linked = zoneState?.attributes?.linked_input_entity_id;
     if (linked) {
       const currentSource = this._optimisticSources?.[this.selectedZoneId] || zoneState?.attributes?.source;
@@ -259,7 +306,10 @@ class Control4Card extends HTMLElement {
       // 1. Find zones
       let zones = [];
       if (this._entityReg) {
-        const integrationEntities = this._entityReg.filter(e => e.platform === 'control4_mediaplayer');
+        const deviceFilter = this._config?.device_id || '';
+        const integrationEntities = this._entityReg.filter(
+          e => e.platform === 'control4_mediaplayer' && (!deviceFilter || e.device_id === deviceFilter)
+        );
         
         zones = integrationEntities
           .filter(e => e.entity_id.startsWith('media_player.'))
@@ -606,6 +656,19 @@ class Control4Card extends HTMLElement {
             border: 1px solid var(--border-color);
           }
           
+          .zone-grid.compact {
+            grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+            gap: 6px;
+            padding: 8px;
+            max-height: 185px;
+            overflow-y: auto;
+          }
+
+          .zone-grid.compact .zone-chip {
+            padding: 6px 4px;
+            font-size: 11px;
+          }
+
           .zone-chip {
             background: var(--glass-bg);
             padding: 8px;
@@ -725,6 +788,7 @@ class Control4Card extends HTMLElement {
                 ${isUnavailable ? `<span style="font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(244, 67, 54, 0.2); color: #ef5350; border: 1px solid rgba(244, 67, 54, 0.4);">Offline</span>` : ''}
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
+                ${!isUnavailable && this.selectedInputName ? `<button id="party-btn" class="power-btn" title="Party Mode (Sync All Zones)"><ha-icon icon="mdi:party-popper"></ha-icon></button>` : ''}
                 ${this.getZoneEqControls() && !isUnavailable ? `<button id="eq-btn" class="power-btn" title="EQ &amp; Audio Settings"><ha-icon icon="mdi:tune-vertical"></ha-icon></button>` : ''}
                 <button id="power-btn" class="power-btn" title="${isUnavailable ? 'Zone Unavailable' : 'Toggle Power'}" ${isUnavailable ? 'disabled style="opacity: 0.4; cursor: not-allowed;"' : ''}>
                   <ha-icon icon="mdi:power"></ha-icon>
@@ -848,7 +912,7 @@ class Control4Card extends HTMLElement {
                 <!-- Zone Joining (Add/Remove Zones) -->
                 <div>
                   <label class="glass-label">Linked Zones (Join)</label>
-                  <div class="zone-grid">
+                  <div class="zone-grid ${zones.length > 8 ? 'compact' : ''}">
                     ${zones.filter(id => id !== this.selectedZoneId).map(id => {
                       const isJoined = getZoneSource(id) === this.selectedInputName;
                       const zoneState = this._hass.states[id];
@@ -969,6 +1033,10 @@ class Control4Card extends HTMLElement {
           entity_id: ev.target.getAttribute('data-entity'),
           option: ev.target.value
         });
+      } else if (ev.target.classList.contains('eq-ctl-switch')) {
+        this._hass.callService('switch', ev.target.checked ? 'turn_on' : 'turn_off', {
+          entity_id: ev.target.getAttribute('data-entity')
+        });
       }
     });
     
@@ -992,6 +1060,20 @@ class Control4Card extends HTMLElement {
       if (this._interactTimeout) clearTimeout(this._interactTimeout);
       this._interactTimeout = setTimeout(() => { this._userInteracting = false; }, 10000);
       
+      // Party Mode Button
+      if (ev.target.closest('#party-btn')) {
+        const zoneState = this._hass?.states?.[this.selectedZoneId];
+        const rawVol = Number(zoneState?.attributes?.volume_level);
+        const volPct = Number.isFinite(rawVol) ? Math.round(rawVol * 100) : 35;
+        if (this.selectedInputName) {
+          this._hass.callService('control4_mediaplayer', 'party_mode', {
+            source: this.selectedInputName,
+            volume: Math.max(0, Math.min(100, volPct))
+          });
+        }
+        return;
+      }
+
       // EQ & Audio Settings panel
       if (ev.target.closest('#eq-btn')) {
         this._eqOpen = !this._eqOpen;
@@ -1437,15 +1519,23 @@ class Control4CardEditor extends HTMLElement {
       return;
     }
     
-    // Find zones for the dropdown
+    // Find zones for the dropdown (optionally filtered by device_id)
+    const deviceFilter = this._config.device_id || '';
+    const deviceIds = new Set();
     let zones = [];
     if (this._entityReg) {
       const integrationEntities = this._entityReg.filter(e => e.platform === 'control4_mediaplayer');
+      integrationEntities.forEach(e => { if (e.device_id) deviceIds.add(e.device_id); });
       zones = integrationEntities
-        .filter(e => e.entity_id.startsWith('media_player.'))
+        .filter(e => e.entity_id.startsWith('media_player.') && (!deviceFilter || e.device_id === deviceFilter))
         .map(e => e.entity_id)
         .filter(id => id in this._hass.states);
     }
+    const deviceOptions = Array.from(deviceIds).map(did => {
+      const dev = this._hass?.devices?.[did];
+      const label = (dev && (dev.name_by_user || dev.name)) || did;
+      return { id: did, label };
+    });
     
     if (zones.length === 0) {
       const refZone = this._config.default_zone || Object.keys(this._hass.states).find(id => id.startsWith('media_player.') && this._hass.states[id].attributes.source_list);
@@ -1463,7 +1553,8 @@ class Control4CardEditor extends HTMLElement {
       inputs = this._hass.states[selectedZone].attributes.source_list || [];
     }
     
-    const mappings = this._config.mappings || {};
+    const zoneLinkedInputs = (selectedZone && this._hass.states[selectedZone]?.attributes?.linked_inputs) || {};
+    const mappings = { ...zoneLinkedInputs, ...(this._config.mappings || {}) };
     const allPlayers = Object.keys(this._hass.states).filter(id => id.startsWith('media_player.') && !zones.includes(id));
 
     this.innerHTML = `
@@ -1474,6 +1565,15 @@ class Control4CardEditor extends HTMLElement {
           <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Card Title</label>
           <input id="editor-title" type="text" value="${escapeHtmlText(this._config.title || 'Control4 Command Center')}" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
         </div>
+
+        ${deviceOptions.length > 1 ? `
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Amplifier / Chassis Filter (Optional)</label>
+          <select id="editor-device-select" style="width: 100%; padding: 8px; background: var(--card-background-color, #2c2c2c); color: var(--primary-text-color, white); border: 1px solid var(--ha-card-border-color, var(--divider-color, #444)); border-radius: 4px; box-sizing: border-box;">
+            <option value="" ${!deviceFilter ? 'selected' : ''}>All Amplifiers</option>
+            ${deviceOptions.map(d => `<option value="${escapeHtmlText(d.id)}" ${d.id === deviceFilter ? 'selected' : ''}>${escapeHtmlText(d.label)}</option>`).join('')}
+          </select>
+        </div>` : ''}
 
         <div style="margin-bottom: 16px;">
           <label style="display: block; margin-bottom: 4px; font-size: 12px; color: var(--secondary-text-color, #aaa);">Default Zone</label>
@@ -1510,6 +1610,27 @@ class Control4CardEditor extends HTMLElement {
     `;
     
     // Bind events
+    const deviceSelect = this.querySelector('#editor-device-select');
+    if (deviceSelect) {
+      deviceSelect.addEventListener('change', (ev) => {
+        const val = ev.target.value;
+        const newConfig = { ...this._config };
+        if (val) {
+          newConfig.device_id = val;
+        } else {
+          delete newConfig.device_id;
+        }
+        delete newConfig.default_zone;
+        this._config = newConfig;
+        this.render(true);
+        this.dispatchEvent(new CustomEvent('config-changed', {
+          detail: { config: newConfig },
+          bubbles: true,
+          composed: true
+        }));
+      });
+    }
+
     const zoneSelect = this.querySelector('#editor-zone-select');
     if (zoneSelect) {
       zoneSelect.addEventListener('change', (ev) => {
@@ -1531,6 +1652,11 @@ class Control4CardEditor extends HTMLElement {
         newConfig.mappings = {};
         
         newConfig.title = this.querySelector('#editor-title').value;
+        const devSel = this.querySelector('#editor-device-select');
+        if (devSel) {
+          if (devSel.value) newConfig.device_id = devSel.value;
+          else delete newConfig.device_id;
+        }
         newConfig.unjoin_default_input = this.querySelector('#editor-unjoin-input').value;
         newConfig.default_zone = this.querySelector('#editor-zone-select').value;
         

@@ -2,7 +2,7 @@ import logging
 from datetime import timedelta
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import (
     AMP_TYPE_EPISODE_AMP,
@@ -11,6 +11,9 @@ from .const import (
     CONF_ENABLE_DSP_PRESET,
     CONF_ENABLE_OUTPUT_MODE,
     CONF_ENABLE_PARAMETRIC_EQ,
+    CONTROL4_EQ_PRESET_CUSTOM,
+    CONTROL4_PEQ_PRESETS,
+    CONTROL4_TONE_PRESETS,
     DEFAULT_BASS_SHELF_INDEX,
     DEFAULT_TREBLE_SHELF_INDEX,
     DOMAIN,
@@ -114,6 +117,16 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     if is_episode and config_entry.data.get(CONF_ENABLE_DSP_PRESET, True):
         entities.append(
             EpisodeDSPPresetSelect(
+                config_entry, manager, host, channel, device_info, amp_label, zone_custom_name
+            )
+        )
+    elif (
+        not is_episode
+        and config_entry.data.get(CONF_ENABLE_DSP_PRESET, True)
+        and (_supports(manager, "supports_parametric_eq", False) or _supports(manager, "supports_tone_eq", False))
+    ):
+        entities.append(
+            C4EQPresetSelect(
                 config_entry, manager, host, channel, device_info, amp_label, zone_custom_name
             )
         )
@@ -266,5 +279,167 @@ class EpisodeDSPPresetSelect(SelectEntity, RestoreEntity):
         if preset_idx is None:
             raise ValueError(f"Unsupported Episode DSP preset: {option}")
         await self._manager.async_set_dsp_preset(self._channel, preset_idx)
+        self._attr_current_option = option
+        self.async_write_ha_state()
+
+
+class C4EQPresetExtraStoredData(ExtraStoredData):
+    """Persist user's custom 5-band PEQ or Bass/Treble tone snapshot across restarts."""
+
+    def __init__(
+        self,
+        custom_peq: list[list[int]] | None = None,
+        custom_tone: list[int] | None = None,
+    ) -> None:
+        self.custom_peq = custom_peq
+        self.custom_tone = custom_tone
+
+    def as_dict(self) -> dict:
+        return {
+            "custom_peq": self.custom_peq,
+            "custom_tone": self.custom_tone,
+        }
+
+    @classmethod
+    def from_dict(cls, restored: dict) -> "C4EQPresetExtraStoredData | None":
+        if not isinstance(restored, dict):
+            return None
+        return cls(
+            custom_peq=restored.get("custom_peq"),
+            custom_tone=restored.get("custom_tone"),
+        )
+
+
+def _match_peq_preset(bands: list[tuple[int, int, int]] | tuple[tuple[int, int, int], ...]) -> str:
+    """Return matching named PEQ preset label or Custom."""
+    norm = tuple((int(g), int(f), int(q)) for g, f, q in bands)
+    for label, curve in CONTROL4_PEQ_PRESETS.items():
+        if norm == curve:
+            return label
+    return CONTROL4_EQ_PRESET_CUSTOM
+
+
+def _match_tone_preset(bass: int, treble: int) -> str:
+    """Return matching named Bass/Treble tone preset label or Custom."""
+    pair = (int(bass), int(treble))
+    for label, curve in CONTROL4_TONE_PRESETS.items():
+        if pair == curve:
+            return label
+    return CONTROL4_EQ_PRESET_CUSTOM
+
+
+class C4EQPresetSelect(SelectEntity, RestoreEntity):
+    """Software-mapped per-zone EQ / DSP Preset selector for Control4 Amps & Matrix Switches.
+
+    - Control4 Matrix Amps (`supports_parametric_eq`): writes curated 5-band PEQ curves and
+      matches live PEQ bands on poll.
+    - Control4 Audio Matrix Switches (`supports_tone_eq` only): maps to Bass/Treble tone curves.
+    - Switching away from `Custom` snapshots the user's current PEQ / tone adjustments into
+      `ExtraStoredData` so switching back to `Custom` restores them without losing manual tuning.
+    """
+
+    _attr_has_entity_name = False
+    _attr_options = [*CONTROL4_PEQ_PRESETS.keys(), CONTROL4_EQ_PRESET_CUSTOM]
+
+    def __init__(self, config_entry, manager, host, channel, device_info, amp_label, zone_custom_name):
+        self._config_entry = config_entry
+        self._manager = manager
+        self._channel = channel
+        self._use_peq = _supports(manager, "supports_parametric_eq", False)
+        self._attr_should_poll = self._use_peq
+        self._has_live_state = False
+        self._custom_peq: list[list[int]] | None = None
+        self._custom_tone: list[int] | None = None
+        self._attr_name = get_entity_name(zone_custom_name, "DSP Preset")
+        self._attr_suggested_object_id = f"{amp_label}_{self._attr_name}"
+        self._attr_unique_id = get_unique_id(host, channel, "dsp_preset")
+        self._attr_device_info = device_info
+        self._attr_current_option = "Flat"
+
+    @property
+    def extra_restore_state_data(self) -> C4EQPresetExtraStoredData:
+        return C4EQPresetExtraStoredData(
+            custom_peq=self._custom_peq,
+            custom_tone=self._custom_tone,
+        )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        last_extra = await self.async_get_last_extra_data()
+        if last_extra:
+            restored = C4EQPresetExtraStoredData.from_dict(last_extra.as_dict())
+            if restored:
+                self._custom_peq = restored.custom_peq
+                self._custom_tone = restored.custom_tone
+        if self._has_live_state:
+            return
+        last_state = await self.async_get_last_state()
+        if last_state and last_state.state in self._attr_options:
+            self._attr_current_option = last_state.state
+
+    async def async_update(self):
+        if not self._use_peq:
+            return
+        bands = await self._manager.async_get_parametric_eq(self._channel, respect_backoff=True)
+        if not bands or len(bands) != 5:
+            return
+        matched = _match_peq_preset(bands)
+        if matched == CONTROL4_EQ_PRESET_CUSTOM:
+            self._custom_peq = [[int(g), int(f), int(q)] for g, f, q in bands]
+        self._attr_current_option = matched
+        self._has_live_state = True
+
+    async def _async_snapshot_custom(self) -> None:
+        """Snapshot the user's current Custom PEQ or Tone settings before applying a named preset."""
+        if self._use_peq:
+            bands = await self._manager.async_get_parametric_eq(self._channel)
+            if bands and len(bands) == 5 and _match_peq_preset(bands) == CONTROL4_EQ_PRESET_CUSTOM:
+                self._custom_peq = [[int(g), int(f), int(q)] for g, f, q in bands]
+        elif self._attr_current_option == CONTROL4_EQ_PRESET_CUSTOM and self._custom_tone is None:
+            bass_val, treble_val = 0, 0
+            if self.hass is not None:
+                from homeassistant.helpers import entity_registry as er
+
+                ent_reg = er.async_get(self.hass)
+                host = self._config_entry.data.get("host")
+                for kind in ("bass", "treble"):
+                    ent_id = ent_reg.async_get_entity_id("number", DOMAIN, get_unique_id(host, self._channel, kind))
+                    st = self.hass.states.get(ent_id) if ent_id else None
+                    if st is not None:
+                        try:
+                            val = int(round(float(st.state)))
+                            if kind == "bass":
+                                bass_val = val
+                            else:
+                                treble_val = val
+                        except (TypeError, ValueError):
+                            pass
+            self._custom_tone = [bass_val, treble_val]
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self._attr_options:
+            raise ValueError(f"Unsupported EQ preset: {option}")
+
+        if option == CONTROL4_EQ_PRESET_CUSTOM:
+            if self._use_peq and self._custom_peq and len(self._custom_peq) == 5:
+                bands = [(int(g), int(f), int(q)) for g, f, q in self._custom_peq]
+                await self._manager.async_set_parametric_eq(self._channel, bands)
+            elif not self._use_peq and self._custom_tone and len(self._custom_tone) == 2:
+                await self._manager.async_set_tone(self._channel, "bass", self._custom_tone[0])
+                await self._manager.async_set_tone(self._channel, "treble", self._custom_tone[1])
+            self._attr_current_option = CONTROL4_EQ_PRESET_CUSTOM
+            self.async_write_ha_state()
+            return
+
+        # Switching to a named preset: snapshot any live Custom tuning first
+        await self._async_snapshot_custom()
+
+        if self._use_peq:
+            await self._manager.async_set_parametric_eq(self._channel, list(CONTROL4_PEQ_PRESETS[option]))
+        else:
+            bass, treble = CONTROL4_TONE_PRESETS[option]
+            await self._manager.async_set_tone(self._channel, "bass", bass)
+            await self._manager.async_set_tone(self._channel, "treble", treble)
+
         self._attr_current_option = option
         self.async_write_ha_state()

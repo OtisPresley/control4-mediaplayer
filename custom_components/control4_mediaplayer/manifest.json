@@ -22,5 +22,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/OtisPresley/control4-mediaplayer/issues",
   "requirements": [],
-  "version": "2.5.0b1"
+  "version": "2.5.0b2"
 }

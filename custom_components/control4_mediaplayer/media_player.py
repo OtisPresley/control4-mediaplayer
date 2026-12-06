@@ -406,6 +406,14 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         linked = self._current_linked_entity_id()
         if linked:
             attrs["linked_input_entity_id"] = linked
+        if self._input_links:
+            eff = self._effective_source_list()
+            linked_map: dict[str, str] = {}
+            for idx, ent_id in self._input_links.items():
+                src_name = eff[idx - 1] if 1 <= idx <= len(eff) else f"Input {idx}"
+                linked_map[src_name] = ent_id
+            if linked_map:
+                attrs["linked_inputs"] = linked_map
         return attrs
 
     @property

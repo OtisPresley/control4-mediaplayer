@@ -1,5 +1,5 @@
 DOMAIN = "control4_mediaplayer"
-INTEGRATION_VERSION = "2.5.0b1"
+INTEGRATION_VERSION = "2.5.0b2"
 
 CONF_ON_VOLUME = "on_volume"
 CONF_HOST = "host"
@@ -98,6 +98,48 @@ DEFAULT_PEQ_BANDS: tuple[tuple[int, int, int], ...] = (
     (0, 0x11, 0x05),  # Band 4: 0 dB, 1 kHz, Q 1.0
     (0, 0x17, 0x05),  # Band 5: 0 dB, 4 kHz, Q 1.0
 )
+
+# Software-mapped EQ / DSP presets for Control4 Matrix Amps (5-band PEQ) and
+# Control4 Audio Matrix Switches (Bass/Treble tone), mirroring Episode DSP presets.
+CONTROL4_EQ_PRESET_CUSTOM = "Custom"
+CONTROL4_PEQ_PRESETS: dict[str, tuple[tuple[int, int, int], ...]] = {
+    "Flat": DEFAULT_PEQ_BANDS,
+    "Classic": (
+        (3, 0x06, 0x05),
+        (2, 0x08, 0x05),
+        (0, 0x0B, 0x05),
+        (1, 0x11, 0x05),
+        (3, 0x17, 0x05),
+    ),
+    "Pop": (
+        (-1, 0x06, 0x05),
+        (2, 0x08, 0x05),
+        (3, 0x0B, 0x05),
+        (2, 0x11, 0x05),
+        (-1, 0x17, 0x05),
+    ),
+    "Rock": (
+        (4, 0x06, 0x05),
+        (2, 0x08, 0x05),
+        (-2, 0x0B, 0x05),
+        (2, 0x11, 0x05),
+        (4, 0x17, 0x05),
+    ),
+    "Jazz": (
+        (2, 0x06, 0x05),
+        (1, 0x08, 0x05),
+        (-1, 0x0B, 0x05),
+        (2, 0x11, 0x05),
+        (3, 0x17, 0x05),
+    ),
+}
+CONTROL4_TONE_PRESETS: dict[str, tuple[int, int]] = {
+    "Flat": (0, 0),
+    "Classic": (3, 3),
+    "Pop": (-1, 2),
+    "Rock": (4, 4),
+    "Jazz": (2, 3),
+}
 
 # Bass shelf frequencies: 40 Hz .. 400 Hz (indices 0x03 .. 0x0d), default 125 Hz (0x08)
 BASS_SHELF_INDICES: tuple[int, ...] = tuple(range(0x03, 0x0E))

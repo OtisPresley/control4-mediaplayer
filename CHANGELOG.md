@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0b2] - 2026-12-06
+
+### ✨ Added
+- 🎛️ **Control4 EQ / DSP Presets with `Custom` Preservation (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`, `Custom`)**:
+  - Added `C4EQPresetSelect` for Control4 Matrix Amps (mapping to curated 5-band PEQ curves and matching live PEQ on poll) and Control4 Audio Matrix Switches (mapping to Bass/Treble tone curves), automatically surfaced in the Lovelace card's **EQ & Audio Settings** modal.
+  - Preserves existing custom EQ / Bass-Treble settings as `Custom` via `ExtraStoredData` whenever switching to a named preset, and restores them when switching back to `Custom`.
+- 🎉 **Lovelace Card Enhancements**:
+  - Added a **Party Mode** header button (`mdi:party-popper`) calling `control4_mediaplayer.party_mode` with the card's current source and volume.
+  - Exposed `linked_inputs` (`{source_name: entity_id}`) in `C4MediaPlayer.extra_state_attributes` so the card and visual editor automatically inherit all Options Flow input links with zero duplicate configuration.
+  - Added an optional **Amplifier / Chassis Filter** (`device_id`) in the card visual editor for multi-amp setups.
+  - Surfaced chassis-level **Power Save / Standby** and per-input **Input Gain** sliders inside the **EQ & Audio Settings** modal when enabled.
+  - Added a compact, scrollable **Linked Zones (Join)** chip grid when more than 8 zones are present (ideal for 16-zone matrices).
+
+### ⚡ Improved
+- 🔊 **Episode Hardware Max Volume**: Wired the existing `Max Volume` entity (`C4MaxVolumeNumber`) to write `set_maxvol` and poll `get_maxvol` directly on Episode Response amplifiers (`supports_hardware_max_volume = True`) while keeping Control4 amps/matrices software-capped.
+
+### 🐛 Fixed
+- 🔇 **Episode Mute / Unmute Polarity**: Fixed reversed mute state/commands on Episode Response amplifiers (`set_muteoutput` / `get_muteoutput`, `"0"` = muted, `"1"` = unmuted). Thanks @KirbyH!
+
+---
+
 ## [2.5.0b1] - 2026-12-01
 
 ### ✨ Added

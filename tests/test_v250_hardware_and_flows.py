@@ -77,7 +77,7 @@ class FakeEpisodeServer:
         self.ampname = "EA-RSP-12D-100"
         self.sources = ["1", "-1", "0", "-1", "-1", "-1"]
         self.vols = ["45", "20", "30", "25", "25", "25"]
-        self.mutes = ["0", "1", "0", "0", "0", "0"]
+        self.mutes = ["1", "0", "1", "1", "1", "1"]
         self.maxvols = ["90"] * 6
         self.bridges = ["0", "1", "0", "0", "0", "0"]
         self.monos = ["0", "1", "1", "0", "0", "0"]
@@ -346,13 +346,34 @@ class TestEpisodeProtocolAndManager(unittest.IsolatedAsyncioTestCase):
                 [
                     ("set_powerstatus", "1"),
                     ("set_outputsource1", [{"index": 1, "value": "2"}]),
-                    ("set_muteoutput", [{"index": 1, "value": "0"}]),
-                    ("set_outputvol", [{"index": 1, "value": "35"}]),
                     ("set_muteoutput", [{"index": 1, "value": "1"}]),
+                    ("set_outputvol", [{"index": 1, "value": "35"}]),
+                    ("set_muteoutput", [{"index": 1, "value": "0"}]),
                     ("set_outputsource1", [{"index": 1, "value": "-1"}]),
                 ],
             )
             self.assertEqual(fake.powerstatus, "1")  # Other active zones stay powered!
+
+            # 8. Existing C4MaxVolumeNumber writes hardware set_maxvol and polls get_maxvol on Episode
+            from custom_components.control4_mediaplayer.number import C4MaxVolumeNumber
+
+            hass_mock = MagicMock()
+            entry_mock = MagicMock()
+            entry_mock.entry_id = "ep_maxvol_entry"
+            entry_mock.data = {"name": "Episode Amp"}
+            hass_mock.data = {DOMAIN: {"ep_maxvol_entry": {}}}
+            max_vol_ent = C4MaxVolumeNumber(
+                hass_mock, entry_mock, mgr, "10.0.12.90", 1, MagicMock(), "Living Room"
+            )
+            max_vol_ent.entity_id = "number.episode_amp_living_room_max_volume"
+            self.assertTrue(max_vol_ent._attr_should_poll)
+            await max_vol_ent.async_set_native_value(65.0)
+            self.assertEqual(fake.maxvols[0], "65")
+            fake.maxvols[0] = "72"
+            mgr_mod._EPISODE_AUX_CACHE.clear()
+            await max_vol_ent.async_update()
+            self.assertEqual(max_vol_ent.native_value, 72.0)
+
             await mgr.async_close()
 
 
@@ -767,6 +788,16 @@ def test_lovelace_card_quickjs_dsp_preset_and_escaping():
             platform: "control4_mediaplayer"
           },
           {
+            entity_id: "switch.ep_power_save",
+            unique_id: "v27_10.0.12.90_power_save",
+            platform: "control4_mediaplayer"
+          },
+          {
+            entity_id: "number.ep_input_gain_1",
+            unique_id: "v27_10.0.12.90_input_gain_1",
+            platform: "control4_mediaplayer"
+          },
+          {
             entity_id: "select.other_amp_mode",
             unique_id: "v27_10.0.12.95_ch1_output_mode",
             platform: "control4_mediaplayer"
@@ -774,10 +805,21 @@ def test_lovelace_card_quickjs_dsp_preset_and_escaping():
         ];
         card._hass = {
           states: {
-            "media_player.ep_kitchen": { state: "on", attributes: { friendly_name: "Kitchen" } },
+            "media_player.ep_kitchen": {
+              state: "on",
+              attributes: {
+                friendly_name: "Kitchen",
+                linked_inputs: { "WiiM Pro": "media_player.wiim_pro" }
+              }
+            },
             "select.ep_kitchen_dsp_preset": {
               state: "Jazz",
               attributes: { options: ["Flat", "Classic", "Pop", "Rock", "Jazz"] }
+            },
+            "switch.ep_power_save": { state: "off", attributes: { friendly_name: "Power Save" } },
+            "number.ep_input_gain_1": {
+              state: "50",
+              attributes: { friendly_name: "Input 1 Gain", min: 0, max: 100, step: 1 }
             },
             "select.other_amp_mode": { state: "Stereo", attributes: { options: ["Stereo"] } }
           }
@@ -785,6 +827,7 @@ def test_lovelace_card_quickjs_dsp_preset_and_escaping():
         JSON.stringify({
           version: CARD_VERSION,
           controls: card.getZoneEqControls(),
+          mapped: card.getMappedPlayerId("WiiM Pro"),
           escaped: card.escapeHtml('<script>alert("xss")</script>'),
           badUrl: sanitizeArtworkUrl("javascript:alert(1)"),
           goodUrl: sanitizeArtworkUrl("/api/media_player_proxy/media_player.wiim")
@@ -794,6 +837,55 @@ def test_lovelace_card_quickjs_dsp_preset_and_escaping():
     parsed = json.loads(raw)
     assert parsed["version"] == INTEGRATION_VERSION
     assert parsed["controls"]["selects"] == [{"id": "select.ep_kitchen_dsp_preset", "label": "DSP Preset"}]
+    assert parsed["controls"]["powerSave"] == "switch.ep_power_save"
+    assert parsed["controls"]["inputGains"] == [{"id": "number.ep_input_gain_1", "label": "Input 1 Gain"}]
+    assert parsed["mapped"] == "media_player.wiim_pro"
     assert "<script>" not in parsed["escaped"]
     assert parsed["badUrl"] == ""
     assert parsed["goodUrl"] == "/api/media_player_proxy/media_player.wiim"
+
+
+async def test_control4_eq_preset_select_peq_and_tone():
+    from custom_components.control4_mediaplayer.const import CONTROL4_PEQ_PRESETS
+    from custom_components.control4_mediaplayer.select import C4EQPresetSelect
+
+    # 1. Control4 Matrix Amp (5-band PEQ) with Custom snapshot preservation
+    custom_curve = [(5, 0x06, 0x05), (1, 0x08, 0x05), (-3, 0x0B, 0x05), (2, 0x11, 0x05), (6, 0x17, 0x05)]
+    amp_mgr = MagicMock()
+    amp_mgr.supports_parametric_eq = True
+    amp_mgr.supports_tone_eq = True
+    amp_mgr.async_get_parametric_eq = AsyncMock(return_value=list(custom_curve))
+    amp_mgr.async_set_parametric_eq = AsyncMock()
+
+    entry = MagicMock()
+    entry.data = {"name": "Matrix Amp"}
+    sel = C4EQPresetSelect(entry, amp_mgr, "10.0.12.10", 1, MagicMock(), "Matrix Amp", "Living Room")
+    sel.entity_id = "select.matrix_amp_living_room_dsp_preset"
+
+    # Poll detects custom PEQ and snapshots it
+    await sel.async_update()
+    assert sel.current_option == "Custom"
+    assert sel._custom_peq == [[5, 0x06, 0x05], [1, 0x08, 0x05], [-3, 0x0B, 0x05], [2, 0x11, 0x05], [6, 0x17, 0x05]]
+
+    # Switch to Rock -> writes Rock 5-band PEQ
+    await sel.async_select_option("Rock")
+    amp_mgr.async_set_parametric_eq.assert_awaited_with(1, list(CONTROL4_PEQ_PRESETS["Rock"]))
+    assert sel.current_option == "Rock"
+
+    # Switch back to Custom -> restores exact snapshotted 5-band PEQ
+    await sel.async_select_option("Custom")
+    amp_mgr.async_set_parametric_eq.assert_awaited_with(1, custom_curve)
+    assert sel.current_option == "Custom"
+
+    # 2. Control4 Audio Matrix Switch (Tone-only)
+    sw_mgr = MagicMock()
+    sw_mgr.supports_parametric_eq = False
+    sw_mgr.supports_tone_eq = True
+    sw_mgr.async_set_tone = AsyncMock()
+
+    sw_sel = C4EQPresetSelect(entry, sw_mgr, "10.0.12.11", 2, MagicMock(), "Audio Switch", "Kitchen")
+    sw_sel.entity_id = "select.audio_switch_kitchen_dsp_preset"
+    await sw_sel.async_select_option("Jazz")
+    sw_mgr.async_set_tone.assert_any_await(2, "bass", 2)
+    sw_mgr.async_set_tone.assert_any_await(2, "treble", 3)
+    assert sw_sel.current_option == "Jazz"
