@@ -416,6 +416,36 @@ class C4EQPresetSelect(SelectEntity, RestoreEntity):
                             pass
             self._custom_tone = [bass_val, treble_val]
 
+    def _sync_sibling_eq_entities(
+        self,
+        *,
+        bands: list[tuple[int, int, int]] | None = None,
+        bass: int | None = None,
+        treble: int | None = None,
+    ) -> None:
+        """Immediately push updated PEQ / Tone values to sibling number entities so UI sliders move right away."""
+        if self.hass is None:
+            return
+        entry_store = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+        if not isinstance(entry_store, dict):
+            return
+        if bands is not None:
+            peq_map = entry_store.get("peq_gain_entities") or {}
+            for idx, (gain, _f, _q) in enumerate(bands, start=1):
+                ent = peq_map.get(idx)
+                if ent is not None:
+                    ent._attr_native_value = float(gain)
+                    ent._has_live_state = True
+                    ent.async_write_ha_state()
+        if bass is not None or treble is not None:
+            tone_map = entry_store.get("tone_entities") or {}
+            for key, val in (("bass", bass), ("treble", treble)):
+                ent = tone_map.get(key)
+                if ent is not None and val is not None:
+                    ent._attr_native_value = float(val)
+                    ent._has_live_state = True
+                    ent.async_write_ha_state()
+
     async def async_select_option(self, option: str) -> None:
         if option not in self._attr_options:
             raise ValueError(f"Unsupported EQ preset: {option}")
@@ -424,9 +454,11 @@ class C4EQPresetSelect(SelectEntity, RestoreEntity):
             if self._use_peq and self._custom_peq and len(self._custom_peq) == 5:
                 bands = [(int(g), int(f), int(q)) for g, f, q in self._custom_peq]
                 await self._manager.async_set_parametric_eq(self._channel, bands)
+                self._sync_sibling_eq_entities(bands=bands)
             elif not self._use_peq and self._custom_tone and len(self._custom_tone) == 2:
                 await self._manager.async_set_tone(self._channel, "bass", self._custom_tone[0])
                 await self._manager.async_set_tone(self._channel, "treble", self._custom_tone[1])
+                self._sync_sibling_eq_entities(bass=self._custom_tone[0], treble=self._custom_tone[1])
             self._attr_current_option = CONTROL4_EQ_PRESET_CUSTOM
             self.async_write_ha_state()
             return
@@ -435,11 +467,14 @@ class C4EQPresetSelect(SelectEntity, RestoreEntity):
         await self._async_snapshot_custom()
 
         if self._use_peq:
-            await self._manager.async_set_parametric_eq(self._channel, list(CONTROL4_PEQ_PRESETS[option]))
+            bands = list(CONTROL4_PEQ_PRESETS[option])
+            await self._manager.async_set_parametric_eq(self._channel, bands)
+            self._sync_sibling_eq_entities(bands=bands)
         else:
             bass, treble = CONTROL4_TONE_PRESETS[option]
             await self._manager.async_set_tone(self._channel, "bass", bass)
             await self._manager.async_set_tone(self._channel, "treble", treble)
+            self._sync_sibling_eq_entities(bass=bass, treble=treble)
 
         self._attr_current_option = option
         self.async_write_ha_state()

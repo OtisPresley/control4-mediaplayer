@@ -62,61 +62,59 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     entities: list = [entity]
     if config_entry.data.get("enable_eq", False) and _supports(manager, "supports_tone_eq", True):
-        entities.extend(
-            [
-                C4EQNumber(
-                    hass,
-                    config_entry,
-                    manager,
-                    host,
-                    channel,
-                    device_info,
-                    zone_custom_name,
-                    name_suffix="Treble",
-                    unique_id_suffix="treble",
-                    default_val=0.0,
-                    config_key="treble",
-                    min_value=-12,
-                    max_value=12,
-                    cmd_prefix="c4.amp.trebgain",
-                    poll_eq=poll_eq,
-                ),
-                C4EQNumber(
-                    hass,
-                    config_entry,
-                    manager,
-                    host,
-                    channel,
-                    device_info,
-                    zone_custom_name,
-                    name_suffix="Bass",
-                    unique_id_suffix="bass",
-                    default_val=0.0,
-                    config_key="bass",
-                    min_value=-12,
-                    max_value=12,
-                    cmd_prefix="c4.amp.bassgain",
-                    poll_eq=poll_eq,
-                ),
-                C4EQNumber(
-                    hass,
-                    config_entry,
-                    manager,
-                    host,
-                    channel,
-                    device_info,
-                    zone_custom_name,
-                    name_suffix="Balance",
-                    unique_id_suffix="balance",
-                    default_val=0.0,
-                    config_key="balance",
-                    min_value=-10,
-                    max_value=10,
-                    cmd_prefix="c4.amp.bal",
-                    poll_eq=poll_eq,
-                ),
-            ]
+        treble_ent = C4EQNumber(
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
+            name_suffix="Treble",
+            unique_id_suffix="treble",
+            default_val=0.0,
+            config_key="treble",
+            min_value=-12,
+            max_value=12,
+            cmd_prefix="c4.amp.trebgain",
+            poll_eq=poll_eq,
         )
+        bass_ent = C4EQNumber(
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
+            name_suffix="Bass",
+            unique_id_suffix="bass",
+            default_val=0.0,
+            config_key="bass",
+            min_value=-12,
+            max_value=12,
+            cmd_prefix="c4.amp.bassgain",
+            poll_eq=poll_eq,
+        )
+        balance_ent = C4EQNumber(
+            hass,
+            config_entry,
+            manager,
+            host,
+            channel,
+            device_info,
+            zone_custom_name,
+            name_suffix="Balance",
+            unique_id_suffix="balance",
+            default_val=0.0,
+            config_key="balance",
+            min_value=-10,
+            max_value=10,
+            cmd_prefix="c4.amp.bal",
+            poll_eq=poll_eq,
+        )
+        entry_store["tone_entities"] = {"treble": treble_ent, "bass": bass_ent}
+        entities.extend([treble_ent, bass_ent, balance_ent])
     else:
         _cleanup_registry_uids(
             hass,
@@ -131,12 +129,14 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     if config_entry.data.get(CONF_ENABLE_PARAMETRIC_EQ, False) and _supports(
         manager, "supports_parametric_eq", True
     ):
+        peq_entities = {}
         for band_idx in range(1, 6):
-            entities.append(
-                C4PEQBandGainNumber(
-                    hass, config_entry, manager, host, channel, device_info, zone_custom_name, band_idx
-                )
+            peq_ent = C4PEQBandGainNumber(
+                hass, config_entry, manager, host, channel, device_info, zone_custom_name, band_idx
             )
+            peq_entities[band_idx] = peq_ent
+            entities.append(peq_ent)
+        entry_store["peq_gain_entities"] = peq_entities
     else:
         _cleanup_registry_uids(
             hass,

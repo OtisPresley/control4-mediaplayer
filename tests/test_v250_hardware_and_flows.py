@@ -838,7 +838,7 @@ def test_lovelace_card_quickjs_dsp_preset_and_escaping():
     assert parsed["version"] == INTEGRATION_VERSION
     assert parsed["controls"]["selects"] == [{"id": "select.ep_kitchen_dsp_preset", "label": "DSP Preset"}]
     assert parsed["controls"]["powerSave"] == "switch.ep_power_save"
-    assert parsed["controls"]["inputGains"] == [{"id": "number.ep_input_gain_1", "label": "Input 1 Gain"}]
+    assert parsed["controls"]["inputGains"] == [{"id": "number.ep_input_gain_1", "label": "Input 1"}]
     assert parsed["mapped"] == "media_player.wiim_pro"
     assert "<script>" not in parsed["escaped"]
     assert parsed["badUrl"] == ""

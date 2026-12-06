@@ -161,10 +161,10 @@ class Control4Card extends HTMLElement {
       return entry && this._hass.states[entry.entity_id] ? entry.entity_id : null;
     };
     const sliders = [
-      ['bass', 'Bass'], ['treble', 'Treble'], ['balance', 'Balance'],
-      ['peq_band_1_gain', 'EQ Band 1'], ['peq_band_2_gain', 'EQ Band 2'], ['peq_band_3_gain', 'EQ Band 3'],
-      ['peq_band_4_gain', 'EQ Band 4'], ['peq_band_5_gain', 'EQ Band 5'],
-    ].map(([suffix, label]) => ({ id: find(suffix), label })).filter(c => c.id);
+      ['bass', 'Bass', false], ['treble', 'Treble', false], ['balance', 'Balance', false],
+      ['peq_band_1_gain', '80 Hz', true], ['peq_band_2_gain', '125 Hz', true], ['peq_band_3_gain', '250 Hz', true],
+      ['peq_band_4_gain', '1 kHz', true], ['peq_band_5_gain', '4 kHz', true],
+    ].map(([suffix, label, isPeq]) => ({ id: find(suffix), label, isPeq })).filter(c => c.id);
     const selects = [
       ['dsp_preset', 'DSP Preset'],
       ['output_mode', 'Output Mode'],
@@ -180,11 +180,12 @@ class Control4Card extends HTMLElement {
     };
     const powerSave = findChassis('power_save');
     const inputGains = [];
+    const zoneSources = this._hass.states[this.selectedZoneId]?.attributes?.source_list || [];
     for (let idx = 1; idx <= 16; idx += 1) {
       const id = findChassis(`input_gain_${idx}`);
       if (id) {
-        const st = this._hass.states[id];
-        inputGains.push({ id, label: st?.attributes?.friendly_name || `Input ${idx} Gain` });
+        const srcLabel = zoneSources[idx - 1] || `Input ${idx}`;
+        inputGains.push({ id, label: srcLabel });
       }
     }
     if (!sliders.length && !selects.length && !reset && !powerSave && !inputGains.length) return null;
@@ -193,6 +194,53 @@ class Control4Card extends HTMLElement {
 
   escapeHtml(value) {
     return escapeHtmlText(value);
+  }
+
+  buildEqCurveSvg(values) {
+    const w = 500;
+    const h = 80;
+    const padY = 14;
+    const n = values.length;
+    if (!n) return '';
+    const pts = values.map((raw, i) => {
+      const v = Number.isFinite(Number(raw)) ? Math.max(-12, Math.min(12, Number(raw))) : 0;
+      const xPct = ((i + 0.5) / n) * 100;
+      const x = (xPct / 100) * w;
+      const y = padY + ((12 - v) / 24) * (h - padY * 2);
+      const yPct = (y / h) * 100;
+      return { x, y, xPct, yPct };
+    });
+    let lineD = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const cx = ((p0.x + p1.x) / 2).toFixed(1);
+      lineD += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${h} L ${pts[0].x.toFixed(1)} ${h} Z`;
+    const midY = (h / 2).toFixed(1);
+    const dots = pts.map(p => `<span class="geq-dot" style="left: ${p.xPct.toFixed(2)}%; top: ${p.yPct.toFixed(2)}%;"></span>`).join('');
+    return `
+      <svg class="geq-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="geqFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#03a9f4" stop-opacity="0.38" />
+            <stop offset="100%" stop-color="#03a9f4" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <line x1="0" y1="${midY}" x2="${w}" y2="${midY}" stroke="rgba(255,255,255,0.18)" stroke-dasharray="5 5" stroke-width="1" vector-effect="non-scaling-stroke" />
+        <path d="${areaD}" fill="url(#geqFill)" />
+        <path d="${lineD}" fill="none" stroke="#03a9f4" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+      </svg>${dots}`;
+  }
+
+  updateEqCurveSvg() {
+    const svgWrap = this.querySelector('#eq-panel .geq-curve-wrap');
+    if (!svgWrap) return;
+    const vals = Array.from(this.querySelectorAll('#eq-panel .geq-slider')).map(el => Number(el.value));
+    if (vals.length) {
+      svgWrap.innerHTML = this.buildEqCurveSvg(vals);
+    }
   }
 
   renderEqPanel() {
@@ -204,42 +252,36 @@ class Control4Card extends HTMLElement {
     const controls = this.getZoneEqControls();
     if (!controls) { this._eqOpen = false; return; }
     const zoneName = this._hass.states[this.selectedZoneId]?.attributes?.friendly_name || '';
-    const sliderHtml = controls.sliders.map(c => {
-      const st = this._hass.states[c.id];
-      const val = Number(st.state);
-      const num = Number.isFinite(val) ? val : 0;
-      const min = Number(st.attributes.min); const max = Number(st.attributes.max); const step = Number(st.attributes.step);
+    const peqSliders = controls.sliders.filter(c => c.isPeq);
+    const toneSliders = controls.sliders.filter(c => !c.isPeq);
+    const geqHtml = peqSliders.length ? (() => {
+      const vals = peqSliders.map(c => {
+        const val = Number(this._hass.states[c.id]?.state);
+        return Number.isFinite(val) ? val : 0;
+      });
+      const cols = peqSliders.map((c, idx) => {
+        const st = this._hass.states[c.id];
+        const num = vals[idx];
+        const min = Number(st.attributes.min); const max = Number(st.attributes.max); const step = Number(st.attributes.step);
+        return `
+          <div class="geq-col">
+            <span class="geq-val">${num > 0 ? '+' : ''}${num}</span>
+            <div class="geq-slider-wrap">
+              <input class="geq-slider eq-ctl-number" type="range" data-entity="${this.escapeHtml(c.id)}"
+                min="${Number.isFinite(min) ? min : -12}" max="${Number.isFinite(max) ? max : 12}" step="${Number.isFinite(step) && step > 0 ? step : 1}" value="${num}">
+            </div>
+            <span class="geq-freq">${this.escapeHtml(c.label)}</span>
+          </div>`;
+      }).join('');
       return `
-        <div class="eq-row">
-          <span class="eq-label">${this.escapeHtml(c.label)}</span>
-          <input class="vol-slider eq-ctl-number" type="range" data-entity="${this.escapeHtml(c.id)}"
-            min="${Number.isFinite(min) ? min : -12}" max="${Number.isFinite(max) ? max : 12}" step="${Number.isFinite(step) && step > 0 ? step : 1}" value="${num}">
-          <span class="eq-value">${num > 0 ? '+' : ''}${num}</span>
-        </div>`;
-    }).join('');
-    const selectHtml = controls.selects.map(c => {
-      const st = this._hass.states[c.id];
-      const options = (st.attributes.options || []).map(o =>
-        `<option value="${this.escapeHtml(o)}" ${o === st.state ? 'selected' : ''}>${this.escapeHtml(o)}</option>`).join('');
-      return `
-        <div style="margin-bottom: 10px;">
-          <label class="glass-label">${this.escapeHtml(c.label)}</label>
-          <select class="glass-select eq-ctl-select" data-entity="${this.escapeHtml(c.id)}">${options}</select>
-        </div>`;
-    }).join('');
-    const powerSaveHtml = controls.powerSave ? (() => {
-      const st = this._hass.states[controls.powerSave];
-      const isOn = st?.state === 'on';
-      return `
-        <div class="eq-row" style="margin-bottom: 10px; justify-content: space-between;">
-          <span class="eq-label" style="width: auto;">Power Save / Standby</span>
-          <input type="checkbox" class="eq-ctl-switch" data-entity="${this.escapeHtml(controls.powerSave)}" ${isOn ? 'checked' : ''} style="width: 18px; height: 18px; accent-color: var(--primary-color, #03a9f4); cursor: pointer;">
+        <div class="geq-box">
+          <div class="geq-curve-wrap">${this.buildEqCurveSvg(vals)}</div>
+          <div class="geq-cols">${cols}</div>
         </div>`;
     })() : '';
-    const inputGainHtml = controls.inputGains?.length ? `
-      <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-color);">
-        <label class="glass-label">Input Gain</label>
-        ${controls.inputGains.map(c => {
+    const sliderHtml = toneSliders.length ? `
+      <div class="eq-section">
+        ${toneSliders.map(c => {
           const st = this._hass.states[c.id];
           const val = Number(st.state);
           const num = Number.isFinite(val) ? val : 0;
@@ -253,6 +295,50 @@ class Control4Card extends HTMLElement {
             </div>`;
         }).join('')}
       </div>` : '';
+    const selectHtml = controls.selects.length ? `
+      <div class="eq-select-grid">
+        ${controls.selects.map(c => {
+          const st = this._hass.states[c.id];
+          const options = (st.attributes.options || []).map(o =>
+            `<option value="${this.escapeHtml(o)}" ${o === st.state ? 'selected' : ''}>${this.escapeHtml(o)}</option>`).join('');
+          return `
+            <div class="eq-select-item">
+              <label class="glass-label" style="margin-bottom: 4px; font-size: 10px;">${this.escapeHtml(c.label)}</label>
+              <select class="glass-select eq-ctl-select" style="padding: 6px 8px; font-size: 12px;" data-entity="${this.escapeHtml(c.id)}">${options}</select>
+            </div>`;
+        }).join('')}
+      </div>` : '';
+    const powerSaveHtml = controls.powerSave ? (() => {
+      const st = this._hass.states[controls.powerSave];
+      const isOn = st?.state === 'on';
+      return `
+        <div class="eq-section eq-toggle-row">
+          <span class="eq-label" style="font-size: 12px; font-weight: 500; color: var(--text-color);">Power Save / Standby</span>
+          <label class="eq-switch">
+            <input type="checkbox" class="eq-ctl-switch" data-entity="${this.escapeHtml(controls.powerSave)}" ${isOn ? 'checked' : ''}>
+            <span class="eq-switch-track"></span>
+          </label>
+        </div>`;
+    })() : '';
+    const inputGainHtml = controls.inputGains?.length ? `
+      <details class="eq-section eq-details">
+        <summary class="eq-details-summary">Input Gain (${controls.inputGains.length})</summary>
+        <div class="eq-gain-grid">
+          ${controls.inputGains.map(c => {
+            const st = this._hass.states[c.id];
+            const val = Number(st.state);
+            const num = Number.isFinite(val) ? val : 0;
+            const min = Number(st.attributes.min); const max = Number(st.attributes.max); const step = Number(st.attributes.step);
+            return `
+              <div class="eq-row" style="margin-bottom: 6px;">
+                <span class="eq-label" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${this.escapeHtml(c.label)}">${this.escapeHtml(c.label)}</span>
+                <input class="vol-slider eq-ctl-number" type="range" data-entity="${this.escapeHtml(c.id)}"
+                  min="${Number.isFinite(min) ? min : -12}" max="${Number.isFinite(max) ? max : 12}" step="${Number.isFinite(step) && step > 0 ? step : 1}" value="${num}">
+                <span class="eq-value">${num > 0 ? '+' : ''}${num}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </details>` : '';
     const panel = document.createElement('div');
     panel.id = 'eq-panel';
     panel.className = 'eq-panel';
@@ -263,6 +349,7 @@ class Control4Card extends HTMLElement {
       </div>
       ${powerSaveHtml}
       ${selectHtml}
+      ${geqHtml}
       ${sliderHtml}
       ${inputGainHtml}
       ${controls.reset ? `<button class="eq-reset" data-entity="${this.escapeHtml(controls.reset)}">Reset EQ to Defaults</button>` : ''}
@@ -728,6 +815,76 @@ class Control4Card extends HTMLElement {
             background: var(--glass-bg); color: var(--text-color); border: 1px solid var(--border-color);
           }
           .eq-reset:hover { background: var(--glass-bg-hover); }
+          .geq-box {
+            background: var(--glass-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 12px 10px 10px;
+            margin: 10px 0 12px;
+          }
+          .geq-curve-wrap { position: relative; width: 100%; height: 80px; margin-bottom: 6px; }
+          .geq-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+          .geq-dot {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #03a9f4;
+            border: 2px solid #ffffff;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            box-shadow: 0 0 6px rgba(3, 169, 244, 0.7);
+          }
+          .geq-cols { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; align-items: center; }
+          .geq-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+          .geq-val { font-size: 11px; font-weight: 600; color: #03a9f4; font-variant-numeric: tabular-nums; }
+          .geq-slider-wrap { height: 96px; display: flex; align-items: center; justify-content: center; }
+          .geq-slider {
+            width: 88px;
+            height: 6px;
+            transform: rotate(-90deg);
+            accent-color: #03a9f4;
+            cursor: pointer;
+            margin: 0;
+          }
+          .geq-freq { font-size: 11px; color: var(--text-color-secondary); white-space: nowrap; }
+          .eq-select-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+            margin-bottom: 10px;
+          }
+          .eq-section {
+            background: var(--glass-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+          }
+          .eq-section .eq-row:last-child { margin-bottom: 0; }
+          .eq-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 12px;
+          }
+          .eq-switch { position: relative; display: inline-block; width: 38px; height: 22px; cursor: pointer; }
+          .eq-switch input { opacity: 0; width: 0; height: 0; }
+          .eq-switch-track {
+            position: absolute; inset: 0; border-radius: 999px;
+            background: rgba(255,255,255,0.18); transition: background 0.2s;
+          }
+          .eq-switch-track::before {
+            content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+            border-radius: 50%; background: #fff; transition: transform 0.2s;
+          }
+          .eq-switch input:checked + .eq-switch-track { background: #03a9f4; }
+          .eq-switch input:checked + .eq-switch-track::before { transform: translateX(16px); }
+          .eq-details-summary {
+            cursor: pointer; font-size: 11px; font-weight: 600; text-transform: uppercase;
+            letter-spacing: 0.6px; color: var(--text-color-secondary); user-select: none;
+          }
+          .eq-gain-grid { margin-top: 10px; }
 
           .manual-fav-form {
             display: flex;
@@ -1048,9 +1205,16 @@ class Control4Card extends HTMLElement {
         const span = ev.target.nextElementSibling;
         if (span) span.textContent = `${ev.target.value}%`;
       } else if (ev.target.classList.contains('eq-ctl-number')) {
-        const span = ev.target.nextElementSibling;
         const val = Number(ev.target.value);
-        if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
+        if (ev.target.classList.contains('geq-slider')) {
+          const col = ev.target.closest('.geq-col');
+          const valEl = col ? col.querySelector('.geq-val') : null;
+          if (valEl) valEl.textContent = `${val > 0 ? '+' : ''}${val}`;
+          this.updateEqCurveSvg();
+        } else {
+          const span = ev.target.nextElementSibling;
+          if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
+        }
       }
     });
     
@@ -1470,6 +1634,7 @@ class Control4Card extends HTMLElement {
           sel.value = st.state;
         }
       });
+      let peqUpdated = false;
       this.querySelectorAll('#eq-panel .eq-ctl-number').forEach(numEl => {
         if (document.activeElement === numEl) return;
         const entId = numEl.getAttribute('data-entity');
@@ -1477,8 +1642,25 @@ class Control4Card extends HTMLElement {
         const val = st ? Number(st.state) : NaN;
         if (Number.isFinite(val) && Number(numEl.value) !== val) {
           numEl.value = val;
-          const span = numEl.nextElementSibling;
-          if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
+          if (numEl.classList.contains('geq-slider')) {
+            const col = numEl.closest('.geq-col');
+            const valEl = col ? col.querySelector('.geq-val') : null;
+            if (valEl) valEl.textContent = `${val > 0 ? '+' : ''}${val}`;
+            peqUpdated = true;
+          } else {
+            const span = numEl.nextElementSibling;
+            if (span) span.textContent = `${val > 0 ? '+' : ''}${val}`;
+          }
+        }
+      });
+      if (peqUpdated) this.updateEqCurveSvg();
+      this.querySelectorAll('#eq-panel .eq-ctl-switch').forEach(swEl => {
+        if (document.activeElement === swEl) return;
+        const entId = swEl.getAttribute('data-entity');
+        const st = entId ? this._hass.states[entId] : null;
+        if (st) {
+          const isOn = st.state === 'on';
+          if (swEl.checked !== isOn) swEl.checked = isOn;
         }
       });
     }
