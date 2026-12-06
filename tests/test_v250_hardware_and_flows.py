@@ -860,7 +860,9 @@ async def test_control4_eq_preset_select_peq_and_tone():
     entry = MagicMock()
     entry.data = {"name": "Matrix Amp"}
     sel = C4EQPresetSelect(entry, amp_mgr, "10.0.12.10", 1, MagicMock(), "Matrix Amp", "Living Room")
+    sel.hass = MagicMock()
     sel.entity_id = "select.matrix_amp_living_room_dsp_preset"
+    sel.async_write_ha_state = MagicMock()
 
     # Poll detects custom PEQ and snapshots it
     await sel.async_update()
@@ -884,7 +886,9 @@ async def test_control4_eq_preset_select_peq_and_tone():
     sw_mgr.async_set_tone = AsyncMock()
 
     sw_sel = C4EQPresetSelect(entry, sw_mgr, "10.0.12.11", 2, MagicMock(), "Audio Switch", "Kitchen")
+    sw_sel.hass = MagicMock()
     sw_sel.entity_id = "select.audio_switch_kitchen_dsp_preset"
+    sw_sel.async_write_ha_state = MagicMock()
     await sw_sel.async_select_option("Jazz")
     sw_mgr.async_set_tone.assert_any_await(2, "bass", 2)
     sw_mgr.async_set_tone.assert_any_await(2, "treble", 3)
