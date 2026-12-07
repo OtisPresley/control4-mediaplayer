@@ -1693,7 +1693,7 @@ class EpisodeAmpManager(BaseAmpManager):
             raw_mutes = _parse_episode_indexed_values(mute_reply)
             amut: list[int] | None = None
             if raw_mutes is not None:
-                amut = [1 if str(item).strip() == "0" else 0 for item in raw_mutes]
+                amut = [1 if str(item).strip() == "1" else 0 for item in raw_mutes]
 
             out = {
                 "powerstatus": 1 if power_on else 0,
@@ -1712,14 +1712,14 @@ class EpisodeAmpManager(BaseAmpManager):
         """Turn an Episode zone on:
         1) `set_powerstatus: "1"` (wake from standby `700`)
         2) `set_outputsource1` (`0..N-1`)
-        3) `set_muteoutput: "1"`
+        3) `set_muteoutput: "0"`
         4) `set_outputvol` (if `volume_pct` supplied)
         """
         z = int(zone) - 1
         src_idx = max(0, int(source) - 1)
         await self.async_command_json("set_powerstatus", "1")
         await self.async_command_json("set_outputsource1", [{"index": z, "value": str(src_idx)}])
-        res = await self.async_command_json("set_muteoutput", [{"index": z, "value": "1"}])
+        res = await self.async_command_json("set_muteoutput", [{"index": z, "value": "0"}])
         if volume_pct is not None:
             pct = max(0, min(100, int(round(float(volume_pct)))))
             res = await self.async_command_json("set_outputvol", [{"index": z, "value": str(pct)}])
@@ -1727,11 +1727,11 @@ class EpisodeAmpManager(BaseAmpManager):
 
     async def async_turn_zone_off(self, zone: int):
         """Turn a single Episode zone off without powering down other active zones:
-        1) `set_muteoutput: "0"`
+        1) `set_muteoutput: "1"`
         2) `set_outputsource1: "-1"`
         """
         z = int(zone) - 1
-        await self.async_command_json("set_muteoutput", [{"index": z, "value": "0"}])
+        await self.async_command_json("set_muteoutput", [{"index": z, "value": "1"}])
         return await self.async_command_json("set_outputsource1", [{"index": z, "value": "-1"}])
 
     async def async_set_route(self, output_zone: int, input_num: int):
@@ -1753,9 +1753,9 @@ class EpisodeAmpManager(BaseAmpManager):
         return await self.async_command_json("set_outputvol", [{"index": z, "value": str(pct)}])
 
     async def async_set_zone_mute(self, zone: int, mute: bool):
-        """Set Episode zone mute (`"0"` = muted, `"1"` = unmuted)."""
+        """Set Episode zone mute (`"1"` = muted, `"0"` = unmuted)."""
         z = int(zone) - 1
-        return await self.async_command_json("set_muteoutput", [{"index": z, "value": "0" if mute else "1"}])
+        return await self.async_command_json("set_muteoutput", [{"index": z, "value": "1" if mute else "0"}])
 
     async def async_set_power_save(self, active: bool):
         """Map Power Save switch to Episode Standby (`active=True` -> `"0"`, `active=False` -> `"1"`)."""

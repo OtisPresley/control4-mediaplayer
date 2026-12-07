@@ -77,7 +77,7 @@ class FakeEpisodeServer:
         self.ampname = "EA-RSP-12D-100"
         self.sources = ["1", "-1", "0", "-1", "-1", "-1"]
         self.vols = ["45", "20", "30", "25", "25", "25"]
-        self.mutes = ["1", "0", "1", "1", "1", "1"]
+        self.mutes = ["0", "1", "0", "0", "0", "0"]
         self.maxvols = ["90"] * 6
         self.bridges = ["0", "1", "0", "0", "0", "0"]
         self.monos = ["0", "1", "1", "0", "0", "0"]
@@ -346,9 +346,9 @@ class TestEpisodeProtocolAndManager(unittest.IsolatedAsyncioTestCase):
                 [
                     ("set_powerstatus", "1"),
                     ("set_outputsource1", [{"index": 1, "value": "2"}]),
-                    ("set_muteoutput", [{"index": 1, "value": "1"}]),
-                    ("set_outputvol", [{"index": 1, "value": "35"}]),
                     ("set_muteoutput", [{"index": 1, "value": "0"}]),
+                    ("set_outputvol", [{"index": 1, "value": "35"}]),
+                    ("set_muteoutput", [{"index": 1, "value": "1"}]),
                     ("set_outputsource1", [{"index": 1, "value": "-1"}]),
                 ],
             )

@@ -53,7 +53,7 @@ Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4
 
 * 🔍 **Zero-IP Auto-Discovery**: Automatically discovers Control4 & Episode amplifiers via Home Assistant DHCP (`00:0F:FF` OUI / `ea-rsp-*`), UDP `:8750` `c4.sy.info` broadcast, and SDDP `:1902`—and probes any entered IP to detect hardware family, model, firmware, zone count (`1/4/6/8/16`), and Episode zone/input names automatically!
 * 🚀 **Instant UDP & Persistent TCP Engines**: Sub-5ms matched UDP responses for Control4 hardware and a shared per-chassis locked persistent TCP JSON client with balanced-brace streaming for Episode Response DSP amplifiers.
-* 🎛️ **Per-Zone EQ, 5-Band PEQ & Episode DSP Presets**: Control Bass/Treble/Balance and 5-band Parametric EQ on Control4 hardware, or select verified DSP Presets (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`) on Episode amplifiers directly from Home Assistant or the bundled Lovelace card modal.
+* 🎛️ **Per-Zone EQ, Graphical 5-Band PEQ & DSP Presets**: Control Bass/Treble/Balance and 5-band Parametric EQ on Control4 hardware, or select EQ/DSP Presets (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`, plus `Custom` preservation on Control4) directly from Home Assistant or the bundled Lovelace card's Graphical EQ drawer.
 * 💾 **Bulletproof State Persistence**: Full support for Home Assistant's `RestoreEntity` and `RestoreNumber` engines. All configuration sliders and player states are perfectly preserved across HA reboots without active playback interruptions.
 * 🔊 **Glitch-Free Volume Capping**: Software-enforced volume capping during playback completely eliminates transient spikes to max volume.
 * 🧹 **Capability-Aware Registry Cleaner**: Automatically gates unsupported menus/entities per hardware family and purges disabled entities from Home Assistant's entity registry.
@@ -112,7 +112,8 @@ To offer the cleanest audio cut, the integration uses a two-tiered muting system
 
 ### 5. Dynamic EQ, 5-Band PEQ & Episode DSP Presets
 * **Control4 Matrix Amps & Switches**: Optional per-zone **Treble** (`-12` to `+12 dB`), **Bass** (`-12` to `+12 dB`), and **Balance** (`-10` to `+10`) sliders encoded as 8-bit two's-complement hex bytes, plus full **5-Band Parametric EQ & Bass/Treble Shelf Crossovers** on Control4 Matrix Amplifiers.
-* **Episode Response DSP Amplifiers**: Per-zone **DSP Preset** `select` entity (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz` via `get_dsppreset` / `set_dsppreset`) and live-polled **Output Mode** (`Stereo` / `Mono Summed` / `Bridged Mono` via `bridgemode` + `stereomono`).
+* **Control4 Matrix Amps & Audio Matrix Switches**: Software-mapped per-zone **DSP Preset** `select` entity (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`, `Custom`) that writes curated 5-band PEQ curves (or Bass/Treble tone curves on Matrix Switches), preserves your existing custom tuning via `ExtraStoredData`, and updates sibling EQ sliders immediately.
+* **Episode Response DSP Amplifiers**: Per-zone **DSP Preset** `select` entity (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz` via `get_dsppreset` / `set_dsppreset`), hardware-backed **Max Volume** (`get_maxvol` / `set_maxvol`), and live-polled **Output Mode** (`Stereo` / `Mono Summed` / `Bridged Mono` via `bridgemode` + `stereomono`).
 
 If any optional audio entities are toggled **OFF** (or unsupported by the hardware family), the integration automatically removes them from Home Assistant's `entity_registry` so ghost `unavailable` entities never clutter your dashboard.
 
@@ -156,7 +157,8 @@ After installing the integration and restarting Home Assistant, reload your brow
 ### Card Features
 
 - 🎯 **Source-Centric Design**: Tie a Home Assistant media player (e.g., Spotify) directly to a Control4 Amplifier Input—either in card mappings or automatically via the zone's `linked_input_entity_id` attribute.
-- 🎛️ **Zero-Clutter EQ & Audio Modal**: Click the `mdi:tune-vertical` icon in the card header (shown when EQ/DSP/audio entities are enabled) to adjust **Episode DSP Preset** (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`), **Output Mode**, **Bass/Treble Shelf Frequencies**, **Bass/Treble/Balance**, **EQ Bands 1–5**, and **Reset EQ to Defaults** in an opaque overlay.
+- 🎛️ **Graphical 5-Band EQ & Audio Drawer**: Click the `mdi:tune-vertical` icon in the card header to open a glassmorphic drawer with a live SVG frequency-response curve and 5 vertical faders (`80 Hz`–`4 kHz`), compact 2-column dropdowns (**DSP Preset**, **Output Mode**, **Bass/Treble Shelf Frequencies**), a pill toggle for **Power Save / Standby**, **Bass/Treble/Balance**, collapsible **Input Gain** sliders, and **Reset EQ to Defaults**.
+- 🎉 **Party Mode, Automatic Input Links & Multi-Amp Support**: One-tap **Party Mode** (`mdi:party-popper`) in the card header, automatic inheritance of Options Flow `linked_inputs` with zero duplicate config, an optional **Amplifier / Chassis Filter** (`device_id`) in the visual editor, and a compact scrollable **Linked Zones (Join)** grid for 16-zone matrices.
 - 🔊 **Dynamic Active Zones**: Automatically detects and displays volume controls for zones currently listening to the selected source, and shows an **Offline** badge with a disabled power button if a zone is `unavailable`.
 - 🪟 **Glassmorphism UI**: Sleek, modern design with background blur and frosted glass aesthetics that matches artwork colors!
 - 🎨 **Visual Editor**: Full support for the native Home Assistant UI editor—no YAML required!

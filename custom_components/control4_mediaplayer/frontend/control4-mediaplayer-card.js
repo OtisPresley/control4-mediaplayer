@@ -1,4 +1,4 @@
-const CARD_VERSION = "2.5.0b2";
+const CARD_VERSION = "2.5.0";
 
 function escapeHtmlText(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({

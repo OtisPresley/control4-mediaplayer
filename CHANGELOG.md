@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0] - 2026-12-06
+
+### ✨ Added
+- 🎵 **Episode Response DSP Amplifier Support (`EA-RSP-2D / 8D / 12D / 16D`, `amp_type = "episode_amp"`)**:
+  - Added `EpisodeAmpManager` with a shared per-chassis persistent locked TCP JSON client (default port `8080`), NULL-terminated (`\x00`) UTF-8 framing, and incremental balanced-brace JSON extraction so coalesced TCP replies and unsolicited push frames parse cleanly without losing request/response alignment.
+  - Implemented per-connection `login` handshake (`username = "episode"` + `password`), automatic reconnect and re-authentication on socket EOF or `status: 402` (`"Log in first"`), and standby `status: 700` handling.
+  - Added verified 3-step Zone Turn-On (`set_powerstatus: "1"` → `set_outputsource1` → `set_muteoutput: "0"` + `set_outputvol`), 2-step single-zone Turn-Off (`set_muteoutput: "1"` → `set_outputsource1: "-1"` without powering down active sibling zones), 5 s cached batch polling, dynamic `Episode` `DeviceInfo` via `get_ampname`, hardware-backed **Max Volume** (`get_maxvol` / `set_maxvol`), Power Save / Standby `switch` mapping, Output Mode (`set_bridgemode` + `get_stereomono`/`set_stereomono`), `0–100%` Input Volume sliders (`get_inputvol`/`set_inputvol`), per-zone **DSP Preset** (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`), and automatic zone/input name prefill (`get_outputname`/`get_inputname`). Thanks @KirbyH for protocol verification and beta testing!
+- 🔀 **Control4 Audio Matrix Switch Support (`C4-16ZAMSV3-B` / `C4-8ZAMS`, `amp_type = "control4_matrix"`)**:
+  - Added `Control4MatrixSwitchManager` speaking `0s17<seq>` SET frames, `0g<seq>` GET frames, and the `c4.asw.*` command namespace while automatically gating amplifier-only `psave`, `chmode`, and 5-band PEQ. Thanks @bfranzen!
+- 🔍 **Zero-IP LAN Broadcast, SDDP & Background DHCP Auto-Discovery**:
+  - Added zero-IP LAN discovery (`UDP :8750` `c4.sy.info` subnet broadcast + `SDDP :1902` multicast) in Step 1 of the setup wizard plus concurrent IP Auto-Detect (`:8750` UDP + `:8080` TCP).
+  - Added Home Assistant background DHCP discovery (`manifest.json` `000FFF*` OUI and `ea-rsp-*` hostname) with live hardware verification that silently ignores non-amp Control4 gear.
+- 🎛️ **Control4 EQ / DSP Presets with `Custom` Preservation (`Flat`, `Classic`, `Pop`, `Rock`, `Jazz`, `Custom`)**:
+  - Added `C4EQPresetSelect` for Control4 Matrix Amps (curated 5-band PEQ curves, live PEQ matching on poll, instant sibling slider sync) and Control4 Audio Matrix Switches (Bass/Treble tone curves), preserving existing custom tuning via `ExtraStoredData`.
+- 🎨 **Graphical 5-Band EQ & Lovelace Companion Card Enhancements**:
+  - Upgraded the 5-band PEQ inside the **EQ & Audio Settings** drawer to a live SVG frequency-response curve with 5 vertical faders (`80 Hz`, `125 Hz`, `250 Hz`, `1 kHz`, `4 kHz`), compact 2-column dropdowns, glass card sections, a pill toggle for **Power Save / Standby**, and a collapsible **Input Gain** section using your source names.
+  - Added a **Party Mode** button (`mdi:party-popper`) in the card header, automatic `linked_inputs` inheritance from Options Flow, an optional **Amplifier / Chassis Filter** (`device_id`) in the visual editor, and a compact scrollable **Linked Zones (Join)** chip grid for 16-zone matrices.
+
+---
+
 ## [2.5.0b2] - 2026-12-06
 
 ### ✨ Added
