@@ -45,6 +45,12 @@ if not HAS_HOMEASSISTANT:
     ha_helpers = ModuleType("homeassistant.helpers")
     sys.modules["homeassistant.helpers"] = ha_helpers
 
+    # 5a. Mock homeassistant.helpers.config_validation
+    ha_cv = ModuleType("homeassistant.helpers.config_validation")
+    ha_cv.config_entry_only_config_schema = lambda _domain: (lambda cfg: cfg)
+    ha_helpers.config_validation = ha_cv
+    sys.modules["homeassistant.helpers.config_validation"] = ha_cv
+
     # 6. Mock homeassistant.helpers.device_registry
     ha_dr = ModuleType("homeassistant.helpers.device_registry")
     ha_dr.DeviceInfo = MagicMock()

@@ -2,6 +2,7 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
@@ -21,6 +22,7 @@ from .manager import _EPISODE_CLIENTS, create_amp_manager, set_protocol_debug
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["media_player", "number", "select", "switch", "button"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def _extract_target_entity_ids(call) -> list[str]:
