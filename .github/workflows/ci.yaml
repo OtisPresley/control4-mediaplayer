@@ -16,3 +16,4 @@ jobs:
     uses: OtisPresley/.github/.github/workflows/hacs-common.yaml@main
     with:
       profile: strict
+      test_dependencies: "pytest-asyncio quickjs"
