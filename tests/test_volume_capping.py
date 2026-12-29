@@ -55,6 +55,13 @@ if not HAS_HOMEASSISTANT:
     ha_er.async_get = MagicMock()
     sys.modules["homeassistant.helpers.entity_registry"] = ha_er
 
+    # 7a. Mock homeassistant.helpers.service
+    ha_svc = ModuleType("homeassistant.helpers.service")
+    def _mock_register_admin_service(hass, domain, service, service_func, *_args, **_kwargs):
+        return hass.services.async_register(domain, service, service_func)
+    ha_svc.async_register_admin_service = _mock_register_admin_service
+    sys.modules["homeassistant.helpers.service"] = ha_svc
+
     # 7b. Mock homeassistant.helpers.restore_state
     ha_rs = ModuleType("homeassistant.helpers.restore_state")
     class DummyExtraStoredData:
@@ -73,6 +80,16 @@ if not HAS_HOMEASSISTANT:
     # 8. Mock homeassistant.components
     ha_comp = ModuleType("homeassistant.components")
     sys.modules["homeassistant.components"] = ha_comp
+
+    # 8a. Mock homeassistant.components.http
+    ha_http = ModuleType("homeassistant.components.http")
+    class DummyStaticPathConfig:
+        def __init__(self, url_path, path, cache_headers=False):
+            self.url_path = url_path
+            self.path = path
+            self.cache_headers = cache_headers
+    ha_http.StaticPathConfig = DummyStaticPathConfig
+    sys.modules["homeassistant.components.http"] = ha_http
 
     # 9. Mock homeassistant.components.media_player
     ha_mp = ModuleType("homeassistant.components.media_player")

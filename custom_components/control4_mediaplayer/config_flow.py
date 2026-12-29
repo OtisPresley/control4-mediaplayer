@@ -113,7 +113,7 @@ class Control4ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(f"v27_{ip}_chassis")
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(reload_on_update=False)
 
         detected = await async_detect_hardware(ip)
         if detected is None:
@@ -352,7 +352,7 @@ class Control4ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, data):
         """Create entry with v27 prefix to ensure clean registration."""
         await self.async_set_unique_id(f"v27_{data[CONF_HOST]}_ch{data['channel']}")
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(reload_on_update=False)
         return self.async_create_entry(title=data["zone_custom_name"], data=data)
 
 

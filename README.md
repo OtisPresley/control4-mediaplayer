@@ -3,22 +3,21 @@
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-41BDF5?logo=home-assistant&logoColor=white&style=flat)](https://www.home-assistant.io/)
 [![HACS Badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz)
 [![HA installs](https://img.shields.io/badge/dynamic/json?url=https://analytics.home-assistant.io/custom_integrations.json&query=$.control4_mediaplayer.total&label=Installs&color=41BDF5)](https://analytics.home-assistant.io/custom_integrations.json)
-[![License: MIT](https://img.shields.io/badge/nse-MIT-e0b416.svg)](https://github.com/OtisPresley/control4-mediaplayer/blob/main/LICENSE)
-[![hassfest](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/hassfest.yaml?branch=main&label=hassfest)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/hassfest.yaml)
-[![HACS](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/hacs.yaml?branch=main&label=HACS)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/hacs.yaml)
-[![CI](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/ci.yaml?branch=main&event=push)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/ci.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-e0b416.svg)](https://github.com/OtisPresley/control4-mediaplayer/blob/main/LICENSE)
+[![CI / HACS / hassfest](https://img.shields.io/github/actions/workflow/status/OtisPresley/control4-mediaplayer/ci.yaml?branch=main&label=CI%20%2F%20HACS%20%2F%20hassfest)](https://github.com/OtisPresley/control4-mediaplayer/actions/workflows/ci.yaml)
 
 Control4 & Episode Multi-Zone Audio custom integration for [Home Assistant](https://www.home-assistant.io/).  
 Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4 Audio Matrix Switches** (`C4-16ZAMSV3-B`), and **Episode Response DSP Amplifiers** (`EA-RSP-2D`, `EA-RSP-8D`, `EA-RSP-12D`, `EA-RSP-16D`) locally without a Control4 Controller, turning every physical audio zone into a native Home Assistant `media_player` entity.
 
 ---
 
-## Table of Contents
+## 📖 Table of Contents
 - [Supported Hardware](#supported-hardware)
-- [Highlights](#highlights)
-- [Installation](#installation)
+- [Core Highlights](#-core-highlights)
+- [Installation](#-installation)
   - [HACS (Recommended)](#hacs-recommended)
   - [Manual Install](#manual-install)
+- [Documentation & Wiki](#-documentation--wiki)
 - [How It Works (Under the Hood)](#how-it-works-under-the-hood)
   - [Instant UDP & Persistent TCP Command Engines](#1-instant-udp--persistent-tcp-command-engines)
   - [Passive State & Volume Restoration](#2-passive-state--volume-restoration)
@@ -32,10 +31,11 @@ Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4
 - [Services](#services)
   - [`party_mode`](#party_mode)
   - [`send_raw_command`](#send_raw_command)
-- [Troubleshooting](#troubleshooting)
+- [Troubleshooting & Support](#-troubleshooting--support)
 - [Known Limitations](#known-limitations)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
+- [Community & Project Links](#-community--project-links)
 
 ---
 
@@ -49,7 +49,7 @@ Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4
 
 ---
 
-## Highlights
+## ✨ Core Highlights
 
 * 🔍 **Zero-IP Auto-Discovery**: Automatically discovers Control4 & Episode amplifiers via Home Assistant DHCP (`00:0F:FF` OUI / `ea-rsp-*`), UDP `:8750` `c4.sy.info` broadcast, and SDDP `:1902`—and probes any entered IP to detect hardware family, model, firmware, zone count (`1/4/6/8/16`), and Episode zone/input names automatically!
 * 🚀 **Instant UDP & Persistent TCP Engines**: Sub-5ms matched UDP responses for Control4 hardware and a shared per-chassis locked persistent TCP JSON client with balanced-brace streaming for Episode Response DSP amplifiers.
@@ -60,7 +60,7 @@ Control **Control4 Matrix Amplifiers** (`C4-8AMP1-B`, `C4-16AMP3-B`), **Control4
 
 ---
 
-## Installation
+## 📦 Installation
 
 ### HACS (recommended)
 You can install this integration directly from HACS:
@@ -83,6 +83,19 @@ After installation, restart Home Assistant and add the integration:
 3. Navigate to **Settings > Devices & Services > Add Integration** and search for "Control4 Media Player".
 > [!WARNING]
 > Manual setup in `configuration.yaml` is not supported. All configuration must be completed through the Home Assistant dashboard.
+
+---
+
+## 📘 Documentation & Wiki
+
+Full guides and reference documentation are available in the companion **[Control4 Media Player Wiki](https://github.com/OtisPresley/control4-mediaplayer/wiki)**:
+
+- 🏠 **[Wiki Home](https://github.com/OtisPresley/control4-mediaplayer/wiki/Home)**: Overview, supported hardware families, and architecture.
+- 📦 **[Installation](https://github.com/OtisPresley/control4-mediaplayer/wiki/Installation)**: HACS and manual installation steps.
+- ⚙️ **[Integration Configuration](https://github.com/OtisPresley/control4-mediaplayer/wiki/Integration-Configuration)**: Auto-discovery, zone setup, options flow menus, and services.
+- 🎛️ **[Lovelace Card](https://github.com/OtisPresley/control4-mediaplayer/wiki/Lovelace-Card)**: Source-centric Glass Card setup, Graphical 5-Band EQ drawer, favorites, and zone linking.
+- 🔧 **[Troubleshooting](https://github.com/OtisPresley/control4-mediaplayer/wiki/Troubleshooting)**: Offline zones, timeouts, EQ entities, and protocol debug logging.
+- ❓ **[FAQ](https://github.com/OtisPresley/control4-mediaplayer/wiki/FAQ)**: Common questions about hardware support, polling, and upgrades.
 
 ---
 
@@ -212,7 +225,7 @@ Sends custom hex strings directly over UDP to target zones or the system. This i
 
 ---
 
-## Troubleshooting
+## 🔧 Troubleshooting & Support
 
 ### Entities are Showing "Unavailable"
 * If you recently upgraded from an older version (v26 or below), the versioned registry janitor will clean up outdated entities to prevent database corruption. Simply re-add the integration via the integrations dashboard.
@@ -234,7 +247,7 @@ Sends custom hex strings directly over UDP to target zones or the system. This i
 
 ## Acknowledgements
 This integration is a fork of the original [control4-mediaplayer](https://github.com/Hansen8601/control4-mediaplayer) by [@Hansen8601](https://github.com/Hansen8601) and is built upon the foundational work of [@kmakar89](https://github.com/kmakar89).  
-Special thanks to their their initial work creating the network communications base that made this project possible.
+Special thanks to their initial work creating the network communications base that made this project possible.
 
 ---
 
@@ -245,6 +258,7 @@ This project is licensed under the terms of the [MIT license](LICENSE).
 
 ## 💬 Community & Project Links
 
+- 📘 **[Wiki Documentation](https://github.com/OtisPresley/control4-mediaplayer/wiki)**: Full user guides and configuration reference.
 - 💬 **[GitHub Discussions](https://github.com/OtisPresley/control4-mediaplayer/discussions)**: Ask questions, share ideas, and join community discussions.
 - 🐞 **[GitHub Issues](https://github.com/OtisPresley/control4-mediaplayer/issues)**: Report bugs or request features.
 - 📦 **[Changelog](https://github.com/OtisPresley/control4-mediaplayer/blob/main/CHANGELOG.md)**: Full release notes and version history.

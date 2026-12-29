@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import (
     AMP_TYPE_EPISODE_AMP,
@@ -183,7 +184,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     manager = hass.data[DOMAIN][entity.config_entry_id]["manager"]
                     await manager.async_send_command(command)
 
-        hass.services.async_register(DOMAIN, "send_raw_command", handle_send_raw_command)
+        async_register_admin_service(hass, DOMAIN, "send_raw_command", handle_send_raw_command)
 
     if not hass.services.has_service(DOMAIN, "turn_on_with_source"):
 
@@ -221,7 +222,7 @@ def _register_services(hass: HomeAssistant) -> None:
         async def handle_set_protocol_debug(call):
             set_protocol_debug(bool(call.data.get("enabled", False)))
 
-        hass.services.async_register(DOMAIN, "set_protocol_debug", handle_set_protocol_debug)
+        async_register_admin_service(hass, DOMAIN, "set_protocol_debug", handle_set_protocol_debug)
 
     if not hass.services.has_service(DOMAIN, "set_parametric_eq"):
 
@@ -258,7 +259,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     if mp is not None and getattr(manager, "supports_parametric_eq", False):
                         await manager.async_reset_parametric_eq(mp._channel)
 
-        hass.services.async_register(DOMAIN, "reset_parametric_eq", handle_reset_parametric_eq)
+        async_register_admin_service(hass, DOMAIN, "reset_parametric_eq", handle_reset_parametric_eq)
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

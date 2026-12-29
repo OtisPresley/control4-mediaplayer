@@ -1,6 +1,9 @@
 {
   "domain": "control4_mediaplayer",
   "name": "Control4 Media Player",
+  "categories": [
+    "media_entertainment.speakers_audio"
+  ],
   "codeowners": [
     "@OtisPresley"
   ],
