@@ -18,6 +18,11 @@ AMP_TYPE_CONTROL4_AMP = "control4_amp"
 AMP_TYPE_CONTROL4_MATRIX = "control4_matrix"
 AMP_TYPE_EPISODE_AMP = "episode_amp"
 
+CONTROL4_VOLUME_MIN_BYTE = 0x9B  # 155 (0%)
+CONTROL4_VOLUME_MAX_BYTE_MIN = 0x9C  # 156
+CONTROL4_VOLUME_MAX_BYTE_DEFAULT = 0xFF  # 255 (100% on standard 0x9B..0xFF scale)
+CONTROL4_VOLUME_MAX_BYTE_D8 = 0xD8  # 216 (100% on C4-16AMP3-B 0x9B..0xD8 scale)
+
 # The amp silently drops any frame whose sequence number equals the last one it
 # accepted (from any sender), so a command can be lost with no reply at all.
 SEQ_MIN = 10
@@ -303,7 +308,87 @@ def parse_push_frame(frame: str) -> dict | None:
     return {"command": cmd, "zone": vals[0], "values": vals[1:]}
 
 
-def zone_state(status, channel, source_list):
+def parse_volume_max_byte(value: Any) -> int:
+    """Parse a Control4 top volume byte (decimal or hex) within 156..255 (0x9C..0xFF)."""
+    if isinstance(value, bool):
+        raise ValueError("Volume ceiling cannot be a boolean")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(f"Volume ceiling must be an integer, got {value!r}")
+        parsed = int(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError("Volume ceiling cannot be empty")
+        if text.lower().startswith("0x"):
+            parsed = int(text, 16)
+        elif text.isdigit():
+            parsed = int(text, 10)
+        elif re.fullmatch(r"[0-9a-fA-F]{2}", text) and any(ch in "abcdefABCDEF" for ch in text):
+            parsed = int(text, 16)
+        else:
+            raise ValueError(f"Invalid volume ceiling value: {value!r}")
+    else:
+        raise ValueError(f"Invalid volume ceiling type: {type(value).__name__}")
+
+    if not (CONTROL4_VOLUME_MAX_BYTE_MIN <= parsed <= CONTROL4_VOLUME_MAX_BYTE_DEFAULT):
+        raise ValueError(
+            f"Volume ceiling {parsed} (0x{parsed:02x}) out of range "
+            f"{CONTROL4_VOLUME_MAX_BYTE_MIN}..{CONTROL4_VOLUME_MAX_BYTE_DEFAULT} "
+            f"(0x{CONTROL4_VOLUME_MAX_BYTE_MIN:02x}..0x{CONTROL4_VOLUME_MAX_BYTE_DEFAULT:02x})"
+        )
+    return parsed
+
+
+def normalize_volume_max_byte(value: Any) -> int:
+    """Normalize a stored volume ceiling into 156..255, defaulting to 255 (0xFF)."""
+    if value is None or value == "":
+        return CONTROL4_VOLUME_MAX_BYTE_DEFAULT
+    try:
+        return parse_volume_max_byte(value)
+    except ValueError:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return max(CONTROL4_VOLUME_MAX_BYTE_MIN, min(CONTROL4_VOLUME_MAX_BYTE_DEFAULT, int(round(value))))
+        return CONTROL4_VOLUME_MAX_BYTE_DEFAULT
+
+
+def encode_control4_volume(
+    volume_pct: float | int,
+    max_byte: int = CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
+) -> int:
+    """Map a 0..100% volume onto 0x9B..max_byte (inclusive)."""
+    clamped = max(0.0, min(100.0, float(volume_pct)))
+    top = normalize_volume_max_byte(max_byte)
+    span = top - CONTROL4_VOLUME_MIN_BYTE
+    return CONTROL4_VOLUME_MIN_BYTE + int(round((clamped / 100.0) * span))
+
+
+def decode_control4_volume(
+    raw_byte: int,
+    max_byte: int = CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
+) -> float:
+    """Map a hardware volume byte in 0x9B..max_byte onto 0.0..1.0."""
+    top = normalize_volume_max_byte(max_byte)
+    span = float(top - CONTROL4_VOLUME_MIN_BYTE)
+    return max(0.0, min(1.0, (int(raw_byte) - CONTROL4_VOLUME_MIN_BYTE) / span))
+
+
+def is_control4_reply_code(reply: Any, code: str) -> bool:
+    """Return True if a Control4 UDP reply frame carries status token `code` (e.g. 'v01')."""
+    if not isinstance(reply, str):
+        return False
+    parts = reply.split()
+    return len(parts) >= 2 and parts[1] == code
+
+
+def zone_state(
+    status,
+    channel,
+    source_list,
+    volume_max_byte: int = CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
+):
     """One zone's live state from a chassis status, or None when unknown.
 
     {"on", "source_index" (1-based input), "source" (its name or None),
@@ -312,14 +397,21 @@ def zone_state(status, channel, source_list):
     if not status:
         return None
     i = int(channel) - 1
-    ain, avol, amut = status.get("ain"), status.get("avol"), status.get("amut")
+    ain, avol, avol_pct, amut = (
+        status.get("ain"),
+        status.get("avol"),
+        status.get("avol_pct"),
+        status.get("amut"),
+    )
     if not ain or i < 0 or i >= len(ain):
         return None
     out = {"on": ain[i] != 0, "source_index": ain[i] or None, "source": None, "volume": None, "muted": None}
     if ain[i] and source_list and ain[i] <= len(source_list):
         out["source"] = source_list[ain[i] - 1]
-    if avol and i < len(avol):
-        out["volume"] = max(0.0, min(1.0, (avol[i] - 155) / 100.0))
+    if avol_pct and i < len(avol_pct):
+        out["volume"] = max(0.0, min(1.0, float(avol_pct[i]) / 100.0))
+    elif avol and i < len(avol):
+        out["volume"] = decode_control4_volume(avol[i], volume_max_byte)
     if amut and i < len(amut):
         out["muted"] = amut[i] == 1
     return out
@@ -572,6 +664,8 @@ class BaseAmpManager:
     supports_push_events: bool = False
     supports_dsp_preset: bool = False
     supports_volume_mute_fallback: bool = False
+    supports_volume_scale: bool = False
+    volume_max_byte: int = CONTROL4_VOLUME_MAX_BYTE_DEFAULT
 
     def __init__(self, host: str, port: int, timeout: float = 2.0) -> None:
         self.host = host
@@ -754,11 +848,27 @@ class Control4UDPManager(BaseAmpManager):
     supports_input_gains = True
     supports_push_events = True
     supports_volume_mute_fallback = True
+    supports_volume_scale = True
 
-    def __init__(self, host: str, port: int = 8750, udp_timeout: float = 2.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int = 8750,
+        udp_timeout: float = 2.0,
+        volume_max_byte: int = CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
+    ) -> None:
         super().__init__(host, port, udp_timeout)
+        self.volume_max_byte = normalize_volume_max_byte(volume_max_byte)
+        self._logged_v01_volume_hint = False
         # Random start so a restart does not predictably reuse the last number.
         self._seq = random.randint(SEQ_MIN, SEQ_MAX)
+
+    def get_diagnostics(self) -> dict:
+        """Return sanitized runtime diagnostics including the configured volume ceiling."""
+        diag = super().get_diagnostics()
+        diag["volume_max_byte"] = self.volume_max_byte
+        diag["volume_max_hex"] = f"0x{self.volume_max_byte:02x}"
+        return diag
 
     def _next_counter(self) -> str:
         """Return the next sequence prefix, never equal to the previous one."""
@@ -868,11 +978,35 @@ class Control4UDPManager(BaseAmpManager):
         return await self.async_send_command(f"{self._cmd_ns}.out {zone_hex} {input_hex}")
 
     async def async_set_zone_volume(self, zone: int, volume_pct: float | int):
-        """Set zone volume (`0..100` percent -> `percent + 155` hex)."""
-        pct = max(0, min(100, int(round(float(volume_pct)))))
+        """Set zone volume (`0..100` percent mapped onto `0x9B..volume_max_byte`)."""
         zone_hex = f"{int(zone):02x}"
-        vol_hex = f"{pct + 155:02x}"
-        return await self.async_send_command(f"{self._cmd_ns}.chvol {zone_hex} {vol_hex}")
+        vol_byte = encode_control4_volume(volume_pct, self.volume_max_byte)
+        res = await self.async_send_command(f"{self._cmd_ns}.chvol {zone_hex} {vol_byte:02x}")
+        if is_control4_reply_code(res, "v01"):
+            if not self._logged_v01_volume_hint:
+                self._logged_v01_volume_hint = True
+                _LOGGER.warning(
+                    "Control4 %s:%s rejected volume byte 0x%02x for zone %s with v01 "
+                    "(configured ceiling is 0x%02x / %d). If your unit caps below 0xFF "
+                    "(for example some C4-16AMP3-B amplifiers cap at 0xD8 / 216), "
+                    "lower 'Hardware Volume Ceiling' in Options -> Hardware, EQ & Polling Features.",
+                    self.host,
+                    self.port,
+                    vol_byte,
+                    zone,
+                    self.volume_max_byte,
+                    self.volume_max_byte,
+                )
+            else:
+                _LOGGER.debug(
+                    "Control4 %s:%s rejected volume byte 0x%02x for zone %s with v01 (ceiling 0x%02x)",
+                    self.host,
+                    self.port,
+                    vol_byte,
+                    zone,
+                    self.volume_max_byte,
+                )
+        return res
 
     async def async_set_zone_mute(self, zone: int, mute: bool):
         """Set native zone mute (`01` = muted, `00` = unmuted)."""
@@ -893,10 +1027,10 @@ class Control4UDPManager(BaseAmpManager):
         return await self.async_set_route(zone, 0)
 
     async def async_set_max_volume(self, zone: int, volume: float):
-        """Set hardware max volume (`0..100`)."""
+        """Set hardware max volume (`0..100` mapped onto `0x9B..volume_max_byte`)."""
         zone_hex = f"{int(zone):02x}"
-        vol_hex = f"{int(volume + 155):02x}"
-        await self.async_send_command(f"{self._cmd_ns}.chvolmax {zone_hex} {vol_hex}")
+        vol_byte = encode_control4_volume(volume, self.volume_max_byte)
+        return await self.async_send_command(f"{self._cmd_ns}.chvolmax {zone_hex} {vol_byte:02x}")
 
     async def async_set_mode(self, zone: int, mode_str: str):
         """Set output topology mode (Control4 Matrix Amplifier only)."""
@@ -1943,9 +2077,20 @@ def create_amp_manager(entry_data: Mapping[str, Any]) -> BaseAmpManager:
         )
 
     port = int(entry_data.get("port") or 8750)
+    volume_max_byte = normalize_volume_max_byte(entry_data.get("volume_max_byte"))
     if amp_type == AMP_TYPE_CONTROL4_MATRIX:
-        return Control4MatrixSwitchManager(host=host, port=port, udp_timeout=timeout)
-    return Control4AmpManager(host=host, port=port, udp_timeout=timeout)
+        return Control4MatrixSwitchManager(
+            host=host,
+            port=port,
+            udp_timeout=timeout,
+            volume_max_byte=volume_max_byte,
+        )
+    return Control4AmpManager(
+        host=host,
+        port=port,
+        udp_timeout=timeout,
+        volume_max_byte=volume_max_byte,
+    )
 
 
 def get_manager_class(amp_type: str | None) -> type[BaseAmpManager]:

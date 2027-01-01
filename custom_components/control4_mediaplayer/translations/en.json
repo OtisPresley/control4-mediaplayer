@@ -125,6 +125,7 @@
           "enable_power_save_switch": "Expose chassis Power Save / Standby switch",
           "enable_input_gains": "Expose per-input Gain / Volume sliders",
           "input_gain_protocol": "Input Gain Protocol",
+          "volume_max_byte": "Hardware Volume Ceiling (0x9B to Top Byte)",
           "mark_unavailable_on_offline": "Mark zones unavailable after 3 failed polls",
           "enable_push_events": "Enable experimental UDP push events (only if a free c4.sy.sub slot exists)",
           "copy_to_all": "Copy these feature settings to all zones on this device",
@@ -157,6 +158,9 @@
           "return_to_menu": "Return to options menu after saving"
         }
       }
+    },
+    "error": {
+      "invalid_volume_max_byte": "Enter a hardware top volume byte between 156 (0x9C) and 255 (0xFF) in decimal or hex (e.g., 216 or 0xD8)."
     }
   },
   "services": {

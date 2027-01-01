@@ -54,7 +54,12 @@ from .const import (
     parse_input_links,
 )
 from .control4Amp import AmpChannel
-from .manager import zone_state
+from .manager import (
+    CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
+    decode_control4_volume,
+    is_control4_reply_code,
+    zone_state,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,6 +195,10 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         self._tracked_link_entity: str | None = None
         self._push_cb = None
 
+    def _volume_max_byte(self) -> int:
+        val = getattr(self._amp._manager, "volume_max_byte", CONTROL4_VOLUME_MAX_BYTE_DEFAULT)
+        return val if isinstance(val, int) and not isinstance(val, bool) else CONTROL4_VOLUME_MAX_BYTE_DEFAULT
+
     # ── Linked input media player helpers ────────────────────────────────────
 
     def _get_ha_state(self, entity_id: str | None):
@@ -296,7 +305,7 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
                 self._source = eff[inp - 1] if inp <= len(eff) else f"Input {inp}"
             changed = True
         elif cmd.endswith(".chvol") and vals:
-            vol = max(0.0, min(1.0, (vals[0] - 155) / 100.0))
+            vol = decode_control4_volume(vals[0], self._volume_max_byte())
             if not (self._muted and vol == 0.0 and self._amp._volume_mute_fallback):
                 self._volume = vol
                 self._amp._volume = vol
@@ -496,7 +505,11 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         max_vol = self.max_volume
         if volume > max_vol:
             volume = max_vol
-        await self._amp.async_set_volume(volume)
+        res = await self._amp.async_set_volume(volume)
+        if is_control4_reply_code(res, "v01"):
+            self._amp._volume = self._volume
+            self.async_write_ha_state()
+            return
         self._volume = volume
         if volume > 0 and self._muted and self._amp._volume_mute_fallback:
             self._muted = False
@@ -554,7 +567,12 @@ class C4MediaPlayer(MediaPlayerEntity, RestoreEntity):
         leaves the last known state as it was."""
         manager = self._amp._manager
         eff = self._effective_source_list()
-        live = zone_state(await manager.async_status(), self._channel, eff)
+        live = zone_state(
+            await manager.async_status(),
+            self._channel,
+            eff,
+            volume_max_byte=self._volume_max_byte(),
+        )
         if live is None:
             return
         self._has_live_state = True

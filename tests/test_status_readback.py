@@ -242,3 +242,112 @@ def test_cross_zone_commands_share_chassis_lock(monkeypatch):
 
     asyncio.run(run())
     assert max_active == 1
+
+
+def test_parse_and_normalize_volume_max_byte():
+    assert M.parse_volume_max_byte(255) == 255
+    assert M.parse_volume_max_byte(216) == 216
+    assert M.parse_volume_max_byte(216.0) == 216
+    assert M.parse_volume_max_byte("216") == 216
+    assert M.parse_volume_max_byte("0xD8") == 0xD8
+    assert M.parse_volume_max_byte("0xd8") == 0xD8
+    assert M.parse_volume_max_byte("d8") == 0xD8
+    assert M.parse_volume_max_byte("9c") == 0x9C
+    assert M.parse_volume_max_byte("ff") == 0xFF
+
+    for bad in (155, "0x9b", 256, "0x100", 216.5, True, False, "", "abc", "zz"):
+        with pytest.raises(ValueError):
+            M.parse_volume_max_byte(bad)
+
+    assert M.normalize_volume_max_byte(None) == 0xFF
+    assert M.normalize_volume_max_byte("") == 0xFF
+    assert M.normalize_volume_max_byte("d8") == 0xD8
+    assert M.normalize_volume_max_byte(100) == 0x9C
+    assert M.normalize_volume_max_byte(999) == 0xFF
+    assert M.normalize_volume_max_byte("bogus") == 0xFF
+
+
+def test_encode_decode_control4_volume():
+    # Default 0xFF scale matches legacy pct + 155 exactly
+    for pct in range(0, 101):
+        encoded = M.encode_control4_volume(pct, 0xFF)
+        assert encoded == pct + 155
+        assert round(M.decode_control4_volume(encoded, 0xFF) * 100) == pct
+
+    # C4-16AMP3-B 0xD8 scale: 0% -> 0x9b, 100% -> 0xd8, every raw byte round-trips
+    assert M.encode_control4_volume(0, 0xD8) == 0x9B
+    assert M.encode_control4_volume(100, 0xD8) == 0xD8
+    assert M.decode_control4_volume(0x9B, 0xD8) == 0.0
+    assert M.decode_control4_volume(0xD8, 0xD8) == 1.0
+    for raw in range(0x9B, 0xD9):
+        pct = M.decode_control4_volume(raw, 0xD8) * 100.0
+        assert M.encode_control4_volume(pct, 0xD8) == raw
+
+
+def test_zone_state_respects_volume_max_byte_and_episode_avol_pct():
+    st = {"ain": [1, 2, 3], "avol": [0x9B, 0xC8, 0xD8], "amut": [0, 0, 0]}
+    assert M.zone_state(st, 1, ["A", "B", "C"], volume_max_byte=0xD8)["volume"] == 0.0
+    assert M.zone_state(st, 2, ["A", "B", "C"], volume_max_byte=0xD8)["volume"] == pytest.approx(45 / 61)
+    assert M.zone_state(st, 3, ["A", "B", "C"], volume_max_byte=0xD8)["volume"] == 1.0
+
+    # Episode status carries avol_pct which ignores Control4 volume_max_byte
+    ep_st = {"ain": [1], "avol": [0xC8], "avol_pct": [45], "amut": [0]}
+    assert M.zone_state(ep_st, 1, ["A"], volume_max_byte=0xD8)["volume"] == 0.45
+
+
+def test_managers_apply_volume_max_byte_and_diagnostics():
+    async def run():
+        amp = M.create_amp_manager(
+            {"host": "10.0.0.5", "amp_type": M.AMP_TYPE_CONTROL4_AMP, "volume_max_byte": 0xD8}
+        )
+        mtx = M.create_amp_manager(
+            {"host": "10.0.0.6", "amp_type": M.AMP_TYPE_CONTROL4_MATRIX, "volume_max_byte": "0xd8"}
+        )
+        sent = []
+
+        async def fake_send(cmd):
+            sent.append(cmd)
+            return "0r2a10 000"
+
+        amp.async_send_command = fake_send
+        mtx.async_send_command = fake_send
+
+        await amp.async_set_zone_volume(1, 100)
+        await amp.async_set_max_volume(1, 100)
+        await mtx.async_set_zone_volume(2, 100)
+        await mtx.async_set_max_volume(2, 100)
+        return sent, amp.get_diagnostics(), mtx.get_diagnostics()
+
+    sent, amp_diag, mtx_diag = asyncio.run(run())
+    assert sent == [
+        "c4.amp.chvol 01 d8",
+        "c4.amp.chvolmax 01 d8",
+        "c4.asw.chvol 02 d8",
+        "c4.asw.chvolmax 02 d8",
+    ]
+    assert amp_diag["volume_max_byte"] == 216
+    assert amp_diag["volume_max_hex"] == "0xd8"
+    assert mtx_diag["volume_max_byte"] == 216
+    assert mtx_diag["volume_max_hex"] == "0xd8"
+
+
+def test_v01_volume_rejection_logs_warning_once(caplog):
+    async def run():
+        amp = M.Control4AmpManager("10.0.0.5", 8750, 0.1)
+
+        async def reject_v01(_cmd):
+            return "0r2a59 v01"
+
+        amp.async_send_command = reject_v01
+        with caplog.at_level("WARNING"):
+            r1 = await amp.async_set_zone_volume(4, 80)
+            r2 = await amp.async_set_zone_volume(4, 100)
+        return r1, r2
+
+    r1, r2 = asyncio.run(run())
+    assert M.is_control4_reply_code(r1, "v01")
+    assert M.is_control4_reply_code(r2, "v01")
+    warnings = [rec for rec in caplog.records if rec.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "0xD8" in warnings[0].message
+    assert "Hardware Volume Ceiling" in warnings[0].message

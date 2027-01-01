@@ -1,5 +1,5 @@
 DOMAIN = "control4_mediaplayer"
-INTEGRATION_VERSION = "2.5.0"
+INTEGRATION_VERSION = "2.5.1-beta.1"
 
 CONF_ON_VOLUME = "on_volume"
 CONF_HOST = "host"
@@ -42,6 +42,12 @@ CONF_ENABLE_PUSH_EVENTS = "enable_push_events"
 CONF_AUTO_NAME_LINKED_INPUTS = "auto_name_linked_inputs"
 CONF_FORWARD_LINKED_TRANSPORT = "forward_linked_transport"
 CONF_INPUT_LINKS = "input_links"
+CONF_VOLUME_MAX_BYTE = "volume_max_byte"
+
+CONTROL4_VOLUME_MIN_BYTE = 0x9B  # 155 (0%)
+CONTROL4_VOLUME_MAX_BYTE_MIN = 0x9C  # 156
+CONTROL4_VOLUME_MAX_BYTE_DEFAULT = 0xFF  # 255 (100% on standard 0x9B..0xFF scale)
+CONTROL4_VOLUME_MAX_BYTE_D8 = 0xD8  # 216 (100% on C4-16AMP3-B 0x9B..0xD8 scale)
 
 INPUT_GAIN_PROTOCOL_LEGACY = "legacy_ingain"
 INPUT_GAIN_PROTOCOL_IGAIN = "igain"

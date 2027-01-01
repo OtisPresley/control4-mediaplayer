@@ -1,5 +1,7 @@
 import inspect
 
+from .manager import CONTROL4_VOLUME_MAX_BYTE_DEFAULT, encode_control4_volume
+
 
 class AmpChannel:
     """Unified single-zone channel wrapper across Control4 Amp, Matrix Switch, and Episode DSP Amp."""
@@ -14,6 +16,10 @@ class AmpChannel:
     def _has_async_method(self, name: str) -> bool:
         """Return True when the underlying manager implements coroutine method `name`."""
         return inspect.iscoroutinefunction(getattr(self._manager, name, None))
+
+    def _volume_max_byte(self) -> int:
+        val = getattr(self._manager, "volume_max_byte", CONTROL4_VOLUME_MAX_BYTE_DEFAULT)
+        return val if isinstance(val, int) and not isinstance(val, bool) else CONTROL4_VOLUME_MAX_BYTE_DEFAULT
 
     @property
     def channel(self):
@@ -39,7 +45,7 @@ class AmpChannel:
         pct = max(0, min(100, int(round(float(self._volume) * 100))))
         if self._has_async_method("async_set_zone_volume"):
             return await self._manager.async_set_zone_volume(int(self._channel), pct)
-        new_volume_hex = f"{pct + 155:02x}"
+        new_volume_hex = f"{encode_control4_volume(pct, self._volume_max_byte()):02x}"
         cmd = f"c4.amp.chvol {int(self._channel):02x} {new_volume_hex}"
         return await self._manager.async_send_command(cmd)
 
@@ -88,7 +94,7 @@ class AmpChannel:
             if self._has_async_method("async_set_zone_volume"):
                 return await self._manager.async_set_zone_volume(int(self._channel), pct)
             return await self._manager.async_send_command(
-                f"c4.amp.chvol {int(self._channel):02x} {pct + 155:02x}"
+                f"c4.amp.chvol {int(self._channel):02x} {encode_control4_volume(pct, self._volume_max_byte()):02x}"
             )
 
         self._volume_mute_fallback = False

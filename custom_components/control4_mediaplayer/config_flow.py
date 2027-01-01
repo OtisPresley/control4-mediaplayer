@@ -25,6 +25,9 @@ from .const import (
     CONF_PASSWORD,
     CONF_POLL_EQ_STATE,
     CONF_USERNAME,
+    CONF_VOLUME_MAX_BYTE,
+    CONTROL4_VOLUME_MAX_BYTE_D8,
+    CONTROL4_VOLUME_MAX_BYTE_DEFAULT,
     DEFAULT_AMP_TYPE,
     DEFAULT_BASS_SHELF_INDEX,
     DEFAULT_EPISODE_PORT,
@@ -47,6 +50,8 @@ from .manager import (
     async_detect_hardware,
     async_discover_lan_devices,
     get_manager_class,
+    normalize_volume_max_byte,
+    parse_volume_max_byte,
 )
 
 _MANUAL_HOST_OPTION = "__manual__"
@@ -537,17 +542,29 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         """Capability-gated opt-in hardware, EQ/DSP, polling, and availability controls."""
         mgr_cls = self._manager_cls()
         is_episode = self._amp_type() == AMP_TYPE_EPISODE_AMP
+        errors: dict[str, str] = {}
+        invalid_volume_default: str | None = None
 
         if user_input is not None:
             copy_all = user_input.pop("copy_to_all", True)
             return_to_menu = user_input.pop("return_to_menu", False)
-            self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, **user_input})
-            if copy_all:
-                for entry in self._same_host_entries():
-                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, **user_input})
-            if return_to_menu:
-                return await self.async_step_init()
-            return self.async_create_entry(title="", data=None)
+
+            if mgr_cls.supports_volume_scale and CONF_VOLUME_MAX_BYTE in user_input:
+                raw_max_byte = user_input[CONF_VOLUME_MAX_BYTE]
+                try:
+                    user_input[CONF_VOLUME_MAX_BYTE] = parse_volume_max_byte(raw_max_byte)
+                except ValueError:
+                    errors[CONF_VOLUME_MAX_BYTE] = "invalid_volume_max_byte"
+                    invalid_volume_default = str(raw_max_byte)
+
+            if not errors:
+                self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, **user_input})
+                if copy_all:
+                    for entry in self._same_host_entries():
+                        self.hass.config_entries.async_update_entry(entry, data={**entry.data, **user_input})
+                if return_to_menu:
+                    return await self.async_step_init()
+                return self.async_create_entry(title="", data=None)
 
         fields: dict = {}
         if mgr_cls.supports_tone_eq:
@@ -620,6 +637,39 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     )
                 )
 
+        if mgr_cls.supports_volume_scale:
+            cur_max_byte = normalize_volume_max_byte(self._entry.data.get(CONF_VOLUME_MAX_BYTE))
+            vol_options = [
+                selector.SelectOptionDict(
+                    value=str(CONTROL4_VOLUME_MAX_BYTE_DEFAULT),
+                    label="Standard — 0xFF / 255 (0x9B–0xFF, default)",
+                ),
+                selector.SelectOptionDict(
+                    value=str(CONTROL4_VOLUME_MAX_BYTE_D8),
+                    label="C4-16AMP3-B Reduced — 0xD8 / 216 (0x9B–0xD8)",
+                ),
+            ]
+            if cur_max_byte not in (CONTROL4_VOLUME_MAX_BYTE_DEFAULT, CONTROL4_VOLUME_MAX_BYTE_D8):
+                vol_options.append(
+                    selector.SelectOptionDict(
+                        value=str(cur_max_byte),
+                        label=f"Custom — 0x{cur_max_byte:02X} / {cur_max_byte} (0x9B–0x{cur_max_byte:02X})",
+                    )
+                )
+            default_vol_opt = invalid_volume_default if invalid_volume_default is not None else str(cur_max_byte)
+            fields[
+                vol.Optional(
+                    CONF_VOLUME_MAX_BYTE,
+                    default=default_vol_opt,
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=vol_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    custom_value=True,
+                )
+            )
+
         fields[
             vol.Optional(
                 CONF_MARK_UNAVAILABLE,
@@ -638,7 +688,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         fields[vol.Optional("copy_to_all", default=True)] = bool
         fields[vol.Optional("return_to_menu", default=False)] = bool
 
-        return self.async_show_form(step_id="advanced_features", data_schema=vol.Schema(fields))
+        return self.async_show_form(step_id="advanced_features", data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_parametric_eq(self, user_input=None):
         """Read and write 5-band Parametric EQ + Bass/Treble shelf frequencies directly."""
