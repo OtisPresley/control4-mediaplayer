@@ -1,5 +1,5 @@
 DOMAIN = "control4_mediaplayer"
-INTEGRATION_VERSION = "2.5.1-beta.1"
+INTEGRATION_VERSION = "2.5.1"
 
 CONF_ON_VOLUME = "on_volume"
 CONF_HOST = "host"

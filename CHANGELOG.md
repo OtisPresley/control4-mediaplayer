@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.1] - 2027-01-01
+
+### ✨ Added
+- 🎚️ **Configurable Hardware Volume Ceiling (`volume_max_byte`)**: Added a per-chassis **Hardware Volume Ceiling (0x9B to Top Byte)** option in **Options → Hardware, EQ & Polling Features** for Control4 Matrix Amplifiers and Audio Matrix Switches (`#21`). Defaults to **Standard — `0xFF` / `255`** (`0x9B`–`0xFF`), includes a **C4-16AMP3-B Reduced — `0xD8` / `216`** (`0x9B`–`0xD8`) preset, and accepts custom decimal or hex values from `156` (`0x9C`) to `255` (`0xFF`). Both outbound commands (`chvol`, `chvolmax`, mute-fallback restore) and inbound readback (`avol` polling and `0t` push frames) scale linearly across `0x9B..volume_max_byte`, and the active ceiling is reported in diagnostics (`volume_max_byte` / `volume_max_hex`).
+
+### 🐛 Fixed
+- ⚠️ **Out-of-Range `v01` Volume Rejection Handling**: When a Control4 amplifier rejects a `chvol` command with `v01` (value out of range), the integration now logs an actionable one-time warning pointing to **Hardware Volume Ceiling** and avoids optimistically overwriting Home Assistant's volume level with the rejected value (`#21`). Thanks @Agilurso for reporting, UDP diagnostics, and verifying on `C4-16AMP3-B` hardware!
+
+---
+
 ## [2.5.1-beta.1] - 2027-01-01
 
 ### ✨ Added
